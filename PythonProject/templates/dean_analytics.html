@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dean Analytics · TechPulse</title>
+  <title>Asset Head Analytics · TechPulse</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/dean_analytics.css') }}">
   {% include '_dashboard_container_theme.html' %}
 </head>
 <body>
   {% include '_dashboard_nav.html' %}
-  {% set header_title = 'Dean Analytics' %}
+  {% set header_title = 'Asset Head Analytics' %}
   {% set header_subtitle = 'Equipment borrowing activity across campus laboratories.' %}
   {% if current_user.is_management %}{% set header_actions = [{'label': 'Borrow approvals', 'url': url_for('equipment_dashboard', view='approvals'), 'icon': 'fa-solid fa-boxes-stacked'}] %}{% endif %}
   {% include '_app_header.html' %}

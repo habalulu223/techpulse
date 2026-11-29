@@ -1211,16 +1211,19 @@ def ensure_core_seed_data():
     if dean is None and legacy_hr is not None:
         legacy_hr.username = "dean"
         legacy_hr.role = "dean"
-        legacy_hr.full_name = "Dean"
+        legacy_hr.full_name = "Asset Head"
         legacy_hr.set_password("11452360")
         seeded = True
     elif dean is None:
-        dean = User(username="dean", role="dean", full_name="Dean")
+        dean = User(username="dean", role="dean", full_name="Asset Head")
         dean.set_password("11452360")
         db.session.add(dean)
         seeded = True
     elif dean.role != "dean":
         dean.role = "dean"
+        seeded = True
+    if dean is not None and dean.full_name == "Dean":
+        dean.full_name = "Asset Head"
         seeded = True
     if dean is not None and not dean.check_password("11452360"):
         dean.set_password("11452360")
@@ -1237,7 +1240,7 @@ def ensure_core_seed_data():
 
 def ensure_community_reference_data():
     roles = {
-        'administrator': 'System administrator', 'dean': 'Dean',
+        'administrator': 'System administrator', 'dean': 'Asset Head',
         'it_technician': 'IT technician',
         'laboratory_custodian': 'Laboratory custodian',
         'instructor': 'Instructor', 'student': 'Student'
@@ -1247,8 +1250,11 @@ def ensure_community_reference_data():
         if role_name and role_name not in roles:
             roles[role_name] = role_name.replace('_', ' ').title()
     for role_name, description in roles.items():
-        if not CommunityRole.query.filter_by(role_name=role_name).first():
+        existing_role = CommunityRole.query.filter_by(role_name=role_name).first()
+        if existing_role is None:
             db.session.add(CommunityRole(role_name=role_name, description=description))
+        elif role_name == 'dean' and existing_role.description != description:
+            existing_role.description = description
     for name, description in [('Available', 'Available for use'), ('Borrowed', 'Currently borrowed'),
                               ('Under Maintenance', 'Unavailable during maintenance'), ('Retired', 'Retired from service'),
                               ('Lost', 'Reported missing or lost')]:
@@ -4430,7 +4436,7 @@ def role_dashboard():
     unread_count = CommunityNotification.query.filter_by(user_id=identity.user_id, read_at=None).count()
 
     role_titles = {
-        'administrator': 'Administrator dashboard', 'dean': 'Dean dashboard',
+        'administrator': 'Administrator dashboard', 'dean': 'Asset Head dashboard',
         'it_technician': 'IT technician dashboard',
         'laboratory_custodian': 'Laboratory custodian dashboard',
         'instructor': 'Instructor dashboard', 'student': 'Student dashboard'
@@ -4448,7 +4454,7 @@ def role_dashboard():
             cards.append({'title': 'User access', 'description': 'Review staff and student roles and account status.', 'url': url_for('equipment_dashboard', view='users'), 'action': 'Manage access'})
         if current_user.is_dean or current_user.is_admin:
             cards.append({'title': 'Campus PC monitoring', 'description': 'View registered PCs and available remote actions.', 'url': url_for('dean_dashboard'), 'action': 'Open PC monitor'})
-            cards.append({'title': 'Dean Analytics', 'description': 'Review equipment borrowing records and laboratory activity.', 'url': url_for('dean_analytics'), 'action': 'View analytics'})
+            cards.append({'title': 'Asset Head Analytics', 'description': 'Review equipment borrowing records and laboratory activity.', 'url': url_for('dean_analytics'), 'action': 'View analytics'})
     elif role == 'instructor':
         instructor_identity = identity
         owned_item_count = CommunityEquipment.query.filter_by(owner_user_id=instructor_identity.user_id).count()
@@ -4472,7 +4478,7 @@ def role_dashboard():
 
     return render_template('role_dashboard.html',
         dashboard_title=role_titles.get(role, 'Equipment dashboard'),
-        dashboard_role=role.replace('_', ' ').title(), cards=cards,
+        dashboard_role=('Asset Head' if role == 'dean' else role.replace('_', ' ').title()), cards=cards,
         equipment_count=equipment_count, available_count=available_count,
         attention_count=attention_count, pending_count=pending_count,
         issue_count=issue_count, my_borrowing_count=my_borrowing_count,
@@ -5214,7 +5220,7 @@ def community_update_user(user_id):
         flash('Choose a supported staff role and account status.', 'error')
         return redirect(url_for('equipment_dashboard'))
     if login_account and login_account.id == current_user.id and (new_status == 'Inactive' or new_role not in {'dean'}):
-        flash('You cannot deactivate or remove dean access from your own account.', 'error')
+        flash('You cannot deactivate or remove Asset Head access from your own account.', 'error')
         return redirect(url_for('equipment_dashboard'))
     if login_account and login_account.is_admin and new_role != 'dean' and User.query.filter_by(is_admin=True).count() <= 1:
         flash('The last administrator account cannot be demoted here.', 'error')
@@ -5488,8 +5494,8 @@ def dean_pc_command():
     command = str(request.form.get('command', '')).lower()
     if not pc or not is_network_client_ip(pc.lan_ip, summary) or command not in ALLOWED_LAN_COMMANDS:
         abort(400, description='Select a registered PC and valid command for this gateway.')
-    ok, message = send_lan_command(pc.name, command, {'requested_by': current_user.username, 'reason': 'Dean remote control'})
-    db.session.add(AdminLog(admin_name=current_user.username, action=f'Dean LAN command {command} to {pc.name}: {message}'))
+    ok, message = send_lan_command(pc.name, command, {'requested_by': current_user.username, 'reason': 'Asset Head remote control'})
+    db.session.add(AdminLog(admin_name=current_user.username, action=f'Asset Head LAN command {command} to {pc.name}: {message}'))
     db.session.commit(); flash(message, 'success' if ok else 'error')
     return redirect(url_for('dean_dashboard', network_id=room_network.id))
 
@@ -5611,7 +5617,7 @@ def record_maintenance(equipment_id):
 @login_required
 def create_staff_account():
     if not (current_user.is_admin or current_user.is_dean):
-        flash('Only the dean or an administrator can create staff accounts.', 'error'); return redirect(url_for('equipment_dashboard'))
+        flash('Only the Asset Head or an administrator can create staff accounts.', 'error'); return redirect(url_for('equipment_dashboard'))
     username, password = str(request.form.get('username', '')).strip(), str(request.form.get('password', ''))
     role = str(request.form.get('role', 'it_technician')).strip()
     allowed_roles = {'it_technician', 'laboratory_custodian', 'instructor', 'dean'}
@@ -5622,7 +5628,7 @@ def create_staff_account():
     db.session.flush()
     upsert_auth_credentials(staff)
     identity = ensure_community_user(staff)
-    db.session.add(AdminLog(admin_name=current_user.username, action=f'Dean created {role} account {username}'))
+    db.session.add(AdminLog(admin_name=current_user.username, action=f'Asset Head created {role} account {username}'))
     community_audit('Created staff account', 'users', identity.user_id, new_value=f'{username} ({role})')
     db.session.commit(); flash('Staff account created.', 'success')
     return redirect(url_for('equipment_dashboard'))
