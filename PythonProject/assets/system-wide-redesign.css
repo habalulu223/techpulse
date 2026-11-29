@@ -141,6 +141,25 @@ body:has(.app-header):has(.dash-nav) .profile-avatar-link * {
  -webkit-text-fill-color:#fff!important;
 }
 
+/* Keep shared dashboard header text readable on every dashboard variant. */
+body:has(.app-header) .app-header-title,
+body:has(.app-header) .app-header-title * {
+ color:#f8fbff!important;
+ -webkit-text-fill-color:#f8fbff!important;
+}
+body:has(.app-header) .app-header-sub {
+ color:#d5e3f0!important;
+ -webkit-text-fill-color:#d5e3f0!important;
+}
+body:has(.app-header) .app-header-user {
+ color:#eef6ff!important;
+ -webkit-text-fill-color:#eef6ff!important;
+}
+body:has(.app-header) .header-action-button {
+ color:#fff!important;
+ -webkit-text-fill-color:#fff!important;
+}
+
 /* Do not crop headings, labels, table cells, or card copy when a function has
    longer data. Tables retain their intentional horizontal scrolling. */
 body:has(.app-header):has(.dash-nav) :is(h1,h2,h3,h4,p,li,dt,dd,label,legend,caption,td,th,a,button,summary) {

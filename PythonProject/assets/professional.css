@@ -34,15 +34,15 @@
   --tp-radius: 8px;
   --tp-fs-root: 16px;
   --tp-fs-small: 12px;
-  --tp-fs-muted: 13px;
-  --tp-fs-body: 14px;
+  --tp-fs-muted: 14px;
+  --tp-fs-body: 15px;
   --tp-fs-btn: 14px;
   --tp-fs-nav: 14px;
   --tp-fs-h3: 16px;
   --tp-fs-h2: 18px;
   --tp-fs-h1: 26px;
   --tp-fs-stat: 28px;
-  --tp-fs-title: 18px;
+  --tp-fs-title: 22px;
 }
 
 /* ---- Base ---------------------------------------------------------------- */
@@ -411,7 +411,7 @@ body > :is(header, .top-bar, .top, .head) {
   top: 0;
   z-index: 35;
 }
-:is(header, .top-bar, .top, .head) :is(h1, h2, h3, span, small, strong, b, a, .muted, .sub, .identity):not(.profile-avatar-link):not(.header-action-button):not(.btn):not(.button):not(.workspace-link) {
+:is(header, .top-bar, .top, .head) :is(h1, h2, h3, span, small, strong, b, a, .muted, .sub, .identity):not(.profile-avatar-link):not(.header-action-button):not(.app-header-title):not(.app-header-sub):not(.app-header-user):not(.btn):not(.button):not(.workspace-link) {
   color: var(--tp-ink) !important;
   -webkit-text-fill-color: var(--tp-ink) !important;
   text-shadow: none !important;

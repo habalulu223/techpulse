@@ -4,16 +4,15 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f3f6fa">
 <title>TechPulse | IT Equipment Management</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/landing.css') }}"></head>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/landing.css') }}">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" referrerpolicy="no-referrer">
+<link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='pypondo.ico') }}"></head>
 <body>
 <header class="topbar">
 <div class="container nav">
 
 <a class="brand" href="{{ url_for('landing') }}">
-    <img src="{{ url_for('static', filename='inovision-logo.png') }}"
-         alt="InoVision Inc. Logo"
-         class="brand-logo"
-         data-hide-on-error>
+    <span class="brand-mark" aria-hidden="true">TP</span>
     <span>Tech<span class="brand-accent">Pulse</span></span>
 </a>
 
@@ -30,16 +29,16 @@
 <div class="visual-wrap"><div class="glow"></div><div class="preview">
 <div class="preview-head"><div class="preview-title">Equipment Overview</div><span class="live-tag">● Live overview</span></div>
 <div class="stats"><div class="stat"><small>Total Equipment</small><strong>{{ equipment_total }}</strong><em>Asset records</em></div><div class="stat"><small>Available</small><strong>{{ equipment_available }}</strong><em>Ready to use</em></div><div class="stat"><small>For Maintenance</small><strong>{{ equipment_needs_attention }}</strong><em>Needs attention</em></div><div class="stat"><small>Active Reports</small><strong>{{ equipment_reports }}</strong><em>For monitoring</em></div></div>
-<div class="activity"><strong class="u-style-1">System workflow</strong><div class="activity-row"><span class="activity-icon">▦</span><span>Equipment identification</span><small>QR / ID</small></div><div class="activity-row"><span class="activity-icon">＋</span><span>Issue and damage report</span><small>Report</small></div><div class="activity-row"><span class="activity-icon">⚙</span><span>Maintenance tracking</span><small>Repair</small></div></div>
+<div class="activity"><strong class="u-style-1">System workflow</strong><div class="activity-row"><span class="activity-icon"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i></span><span>Equipment identification</span><small>QR / ID</small></div><div class="activity-row"><span class="activity-icon"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></span><span>Issue and damage report</span><small>Report</small></div><div class="activity-row"><span class="activity-icon"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i></span><span>Maintenance tracking</span><small>Repair</small></div></div>
 </div></div></div></section>
 <section id="features"><div class="container"><div class="section-head"><div class="section-kicker">What TechPulse offers</div><h2>Everything organized in one place.</h2><p>Helpful tools for monitoring IT Department equipment from identification to maintenance.</p></div>
 <div class="features">
-<article class="feature"><div class="feature-icon">▦</div><h3>Equipment Management</h3><p>Keep equipment records, IDs, availability, and condition organized.</p></article>
-<article class="feature"><div class="feature-icon">⌗</div><h3>QR Identification</h3><p>Identify equipment through its assigned QR code or tracking ID.</p></article>
-<article class="feature"><div class="feature-icon">▤</div><h3>Issue Reporting</h3><p>Submit equipment concerns with descriptions and supporting images.</p></article>
-<article class="feature"><div class="feature-icon">⚙</div><h3>Maintenance Tracking</h3><p>Follow maintenance requests, repair progress, and resolution records.</p></article>
-<article class="feature"><div class="feature-icon">⇄</div><h3>Borrowing and Returns</h3><p>Record borrowers and monitor equipment borrowing and return activity.</p></article>
-<article class="feature"><div class="feature-icon">▣</div><h3>Reports and Records</h3><p>Review equipment activity and maintain clear accountability records.</p></article>
+<article class="feature"><div class="feature-icon"><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i></div><h3>Equipment Management</h3><p>Keep equipment records, IDs, availability, and condition organized.</p></article>
+<article class="feature"><div class="feature-icon"><i class="fa-solid fa-qrcode" aria-hidden="true"></i></div><h3>QR Identification</h3><p>Identify equipment through its assigned QR code or tracking ID.</p></article>
+<article class="feature"><div class="feature-icon"><i class="fa-solid fa-flag" aria-hidden="true"></i></div><h3>Issue Reporting</h3><p>Submit equipment concerns with descriptions and supporting images.</p></article>
+<article class="feature"><div class="feature-icon"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i></div><h3>Maintenance Tracking</h3><p>Follow maintenance requests, repair progress, and resolution records.</p></article>
+<article class="feature"><div class="feature-icon"><i class="fa-solid fa-right-left" aria-hidden="true"></i></div><h3>Borrowing and Returns</h3><p>Record borrowers and monitor equipment borrowing and return activity.</p></article>
+<article class="feature"><div class="feature-icon"><i class="fa-solid fa-chart-column" aria-hidden="true"></i></div><h3>Reports and Records</h3><p>Review equipment activity and maintain clear accountability records.</p></article>
 </div></div></section>
 <section class="how" id="how-it-works"><div class="container"><div class="section-head"><div class="section-kicker">Simple workflow</div><h2>From report to resolution.</h2><p>A clear process helps the IT Department respond to equipment concerns.</p></div>
 <div class="steps"><article class="step"><div class="step-number">STEP 01</div><h3>Identify</h3><p>Scan the QR code or use the equipment ID.</p></article><article class="step"><div class="step-number">STEP 02</div><h3>Report</h3><p>Submit the issue with a description and image.</p></article><article class="step"><div class="step-number">STEP 03</div><h3>Maintain</h3><p>Authorized personnel review and document the repair.</p></article><article class="step"><div class="step-number">STEP 04</div><h3>Resolve</h3><p>Update the status and keep the repair evidence on record.</p></article></div>

@@ -13,7 +13,7 @@ The Kivy mobile app (`PyPondoMobile/`, `PythonProject/main.py`) is out of scope.
 ## 1. Design intent
 
 - Calm, professional, light dashboard. Flat white surfaces on a soft blue-grey
-  canvas, rounded 14px cards, one blue accent, dark navy chrome.
+  canvas, consistent rounded cards, one blue accent, dark navy chrome.
 - No neon, glow, scanlines, or dark dashboard palettes. Those belong to the
   retired legacy themes and to the landing page only.
 - Navy is for chrome and primary buttons; blue is for accent text, focus and
@@ -78,7 +78,7 @@ Defined in `:root` of `professional.css`. Change them there, not in page CSS.
 | `--tp-shadow` | `0 4px 16px rgba(24,39,60,.045)` | Surface shadow |
 | `--tp-radius` | `14px` | Surface radius |
 
-Auth/landing palette (dark, intentional, only on those pages):
+Auth palette (dark, intentional, only on auth pages):
 
 | Token | Value | Use |
 |---|---|---|
@@ -88,6 +88,9 @@ Auth/landing palette (dark, intentional, only on those pages):
 | text / muted | `#f4f8ff` / `#a8bad0` | Auth text |
 | accent | `#43e0e8` → `#55a4ff` | Auth accent gradient `110deg` |
 | field text | `#10202f` on `#fff` | Auth inputs |
+
+Landing uses the light public-facing palette: `#f3f6fa` canvas, white surfaces,
+`#172b43` primary text, and `#176b87` action/accent colour.
 
 ---
 
@@ -100,7 +103,7 @@ Auth/landing palette (dark, intentional, only on those pages):
 - `h1`: `clamp(1.55rem, 2vw, 2rem)` / 750. `h2`: `1.12rem` / 700, margin
   `0 0 8px`. `h3`: `1rem` / 680; card/panel/section headings use the `h2` size,
   weight and margin regardless of tag.
-- Body: 1.55 line-height, normal letter-spacing; headings use `-.025em`.
+- Body: 15px with 1.55 line-height, normal letter-spacing; headings use `-.025em`.
 - `.eyebrow`: uppercase, `.78rem`, 750, `.12em` tracking, accent colour.
 - `.muted`, `.sub`, `small`, `.empty`: muted colour.
 - Weights above 700 (`750`) are used intentionally for emphasis; keep that scale.
@@ -198,7 +201,7 @@ white text.
 Set before including: `header_title`, `header_subtitle`, `header_role`,
 `header_actions` (list of `{label, url, icon}`; icon is a Font Awesome class).
 Fixed: TechPulse brand (links to role dashboard), page title/subtitle, action
-pills, `Full name · Role`, avatar link to profile, Log out. Do not build a
+pills, `Full name · Role`, and avatar link to profile. Do not build a
 per-page header.
 
 ### `_dashboard_nav.html`
