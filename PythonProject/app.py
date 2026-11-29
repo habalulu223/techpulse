@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_file, abort, session
+from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_file, abort, session, has_app_context
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, UserMixin, login_user, login_required, logout_user, current_user
 from flask_cors import CORS
@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 import io
 import base64
 import csv
+import logging
+import traceback
 from itertools import groupby
 import json
 import os
@@ -60,7 +62,8 @@ app = Flask(
 # port-qualified entries alone leave every mobile preflight refused.
 MOBILE_WEBVIEW_ORIGINS = ['http://localhost', 'https://localhost', 'capacitor://localhost']
 default_allowed_origins = ','.join(
-    ['http://localhost:3000', 'http://localhost:5000', 'http://127.0.0.1:5000'] + MOBILE_WEBVIEW_ORIGINS)
+    ['http://localhost:3000', 'http://localhost:5000', 'http://127.0.0.1:5000',
+     'http://localhost:5173', 'http://127.0.0.1:5173'] + MOBILE_WEBVIEW_ORIGINS)
 allowed_origins = os.getenv('ALLOWED_ORIGINS', default_allowed_origins).split(',')
 
 CORS(app, resources={
@@ -657,6 +660,72 @@ class AdminLog(db.Model):
     timestamp = db.Column(db.DateTime, default=datetime.now)
 
 
+class SystemErrorLog(db.Model):
+    """Persisted application errors visible only to system administrators."""
+    id = db.Column(db.Integer, primary_key=True)
+    timestamp = db.Column(db.DateTime, default=datetime.now, nullable=False, index=True)
+    level = db.Column(db.String(16), nullable=False, default="ERROR")
+    source = db.Column(db.String(160), nullable=True)
+    message = db.Column(db.Text, nullable=False)
+    traceback = db.Column(db.Text, nullable=True)
+    path = db.Column(db.String(255), nullable=True)
+
+
+class SystemState(db.Model):
+    """Singleton state for operational controls that affect the whole server."""
+    id = db.Column(db.Integer, primary_key=True)
+    lockdown = db.Column(db.Boolean, nullable=False, default=False)
+    lockdown_message = db.Column(db.String(255), nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+
+def record_system_error(message, *, level="ERROR", source=None, error_traceback=None, path=None):
+    """Store an operational error without allowing logging to break a request."""
+    if not getattr(app, "_schema_ready", False):
+        return
+    if not has_app_context():
+        with app.app_context():
+            return record_system_error(message, level=level, source=source,
+                                       error_traceback=error_traceback, path=path)
+    try:
+        db.session.add(SystemErrorLog(
+            level=str(level).upper()[:16],
+            source=source,
+            message=str(message)[:10000],
+            traceback=error_traceback,
+            path=path,
+        ))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+
+class SystemErrorDatabaseHandler(logging.Handler):
+    """Forward application logger errors to the administrator error console."""
+
+    def emit(self, record):
+        if not getattr(app, "_schema_ready", False):
+            return
+        try:
+            request_path = request.path if request else None
+        except RuntimeError:
+            request_path = None
+        record_system_error(
+            self.format(record),
+            level=record.levelname,
+            source=record.name,
+            error_traceback="".join(traceback.format_exception(*record.exc_info)) if record.exc_info else None,
+            path=request_path,
+        )
+
+
+if not any(isinstance(handler, SystemErrorDatabaseHandler) for handler in app.logger.handlers):
+    system_error_handler = SystemErrorDatabaseHandler(level=logging.ERROR)
+    system_error_handler.setFormatter(logging.Formatter("%(message)s"))
+    app.logger.addHandler(system_error_handler)
+
+
 # Community equipment ERD. Kept alongside the cafe tables because
 # the application also stores PC sessions.
 class CommunityRole(db.Model):
@@ -736,6 +805,14 @@ class CommunityEquipmentStatus(db.Model):
     description = db.Column(db.Text)
 
 
+class CommunityEquipmentCondition(db.Model):
+    __bind_key__ = 'community'
+    __tablename__ = 'equipment_conditions'
+    condition_id = db.Column(db.Integer, primary_key=True)
+    condition_name = db.Column(db.String(80), unique=True, nullable=False)
+    description = db.Column(db.Text)
+
+
 class CommunityMaintenancePriority(db.Model):
     __bind_key__ = 'community'
     __tablename__ = 'maintenance_priorities'
@@ -759,6 +836,7 @@ class CommunityEquipment(db.Model):
     acquisition_date = db.Column(db.Date)
     acquisition_cost = db.Column(db.Float)
     description = db.Column(db.Text)
+    condition_status = db.Column(db.String(80), nullable=False, default='Good', server_default='Good')
     owner_user_id = db.Column(db.Integer, db.ForeignKey('users.user_id'), index=True)
     laboratory = db.relationship('CommunityLaboratory')
     category = db.relationship('CommunityEquipmentCategory')
@@ -774,6 +852,18 @@ class CommunityEquipmentQRCode(db.Model):
     generated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, server_default=text('CURRENT_TIMESTAMP'))
     is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=text('1'))
     __table_args__ = (db.CheckConstraint('is_active IN (0, 1)'),)
+    equipment = db.relationship('CommunityEquipment')
+
+
+class CommunityEquipmentScanSubmission(db.Model):
+    __bind_key__ = 'community'
+    __tablename__ = 'equipment_scan_submissions'
+    submission_id = db.Column(db.Integer, primary_key=True)
+    equipment_id = db.Column(db.Integer, db.ForeignKey('equipment.equipment_id'), nullable=False, index=True)
+    full_name = db.Column(db.String(200), nullable=False)
+    program = db.Column(db.String(160), nullable=False)
+    year_level = db.Column(db.String(40), nullable=False)
+    submitted_at = db.Column(db.DateTime, nullable=False, default=datetime.now, server_default=text('CURRENT_TIMESTAMP'), index=True)
     equipment = db.relationship('CommunityEquipment')
 
 
@@ -1164,6 +1254,9 @@ def ensure_community_reference_data():
                               ('Lost', 'Reported missing or lost')]:
         if not CommunityEquipmentStatus.query.filter_by(status_name=name).first():
             db.session.add(CommunityEquipmentStatus(status_name=name, description=description))
+    for name in ('Good', 'Fair', 'Poor', 'Damaged'):
+        if not CommunityEquipmentCondition.query.filter_by(condition_name=name).first():
+            db.session.add(CommunityEquipmentCondition(condition_name=name))
     priorities = CommunityMaintenancePriority.query.all()
     existing_priority_names = {priority.priority_name for priority in priorities}
     used_severity_levels = {priority.severity_level for priority in priorities}
@@ -1208,6 +1301,7 @@ def ensure_community_reference_data():
             serial_number = None
         record = CommunityEquipment(laboratory_id=laboratory.laboratory_id, category_id=category.category_id,
             equipment_code=old_item.asset_tag, equipment_name=old_item.name, serial_number=serial_number,
+            condition_status=old_item.condition or 'Good',
             description='\n'.join(filter(None, [old_item.location_detail, old_item.notes])) or None)
         db.session.add(record)
         db.session.flush()
@@ -1301,6 +1395,10 @@ def ensure_community_reference_data():
             db.session.add(CommunityMaintenanceSchedule(equipment_id=item.equipment_id,
                 assigned_to=technician.user_id, maintenance_type=old_record.activity_type,
                 schedule_date=old_record.next_due_at.date(), description='Imported preventive maintenance due date.'))
+    for (condition_name,) in db.session.query(CommunityEquipment.condition_status).distinct().all():
+        condition_name = str(condition_name or 'Good').strip() or 'Good'
+        if not CommunityEquipmentCondition.query.filter_by(condition_name=condition_name).first():
+            db.session.add(CommunityEquipmentCondition(condition_name=condition_name))
     db.session.commit()
 
 
@@ -1525,11 +1623,16 @@ def create_borrow_request(account, equipment_id, values):
 def initialize_database():
     """Initialize both the cafe database and the community ERD database."""
     db.create_all()
+    if db.session.get(SystemState, 1) is None:
+        db.session.add(SystemState(id=1, lockdown=False))
+        db.session.commit()
     community_engine = db.engines['community']
     with community_engine.begin() as connection:
         equipment_columns = {row[1] for row in connection.exec_driver_sql('PRAGMA table_info(equipment)').fetchall()}
         if 'owner_user_id' not in equipment_columns:
             connection.exec_driver_sql('ALTER TABLE equipment ADD COLUMN owner_user_id INTEGER REFERENCES users(user_id)')
+        if 'condition_status' not in equipment_columns:
+            connection.exec_driver_sql("ALTER TABLE equipment ADD COLUMN condition_status VARCHAR(80) NOT NULL DEFAULT 'Good'")
         connection.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_equipment_owner_user_id ON equipment (owner_user_id)')
     ensure_pc_lan_ip_column()
     ensure_equipment_transaction_columns()
@@ -2843,10 +2946,12 @@ def build_public_server_payload():
     pairing_targets = get_mobile_pairing_targets(server_port)
     primary_target = pairing_targets[0] if pairing_targets else None
 
-    # If the primary target is localhost, prefer the machine's LAN IPv4
-    # so that mobile devices on the same network can reach the server
+    # If the primary target is loopback or an unspecified bind address, prefer
+    # the machine's LAN IPv4 so mobile devices can reach the server.
     try:
-        if primary_target and str(primary_target.get("ip", "") or "").strip() in ("127.0.0.1", "localhost"):
+        if primary_target and str(primary_target.get("ip", "") or "").strip().lower() in {
+            "127.0.0.1", "localhost", "0.0.0.0", "::", "::1"
+        }:
             local_ipv4 = get_primary_local_ipv4()
             if local_ipv4 and local_ipv4 not in ("127.0.0.1", "localhost"):
                 host = format_host_for_url(local_ipv4)
@@ -3146,7 +3251,7 @@ def get_mobile_user_from_token():
 
 
 def get_mobile_equipment_user_from_token():
-    """Equipment access additionally requires a staff or borrowing role."""
+    """Equipment access supports borrower and authorized staff scanner flows."""
     user, error = get_mobile_user_from_token()
     if error:
         return None, error
@@ -3194,34 +3299,38 @@ def get_mobile_updates_feed():
     ]
 
 
-def build_mobile_assistant_response(user, message):
-    text_value = str(message or "").strip()
-    lowered = text_value.lower()
-
-    now_dt = datetime.now()
-
-    if any(term in lowered for term in ("pc", "pcs", "available", "computer")):
-        pcs = PC.query.order_by(PC.id.asc()).all()
-        available_count = sum(1 for pc in pcs if not get_pc_usage_state(pc, now_dt=now_dt)["in_use"])
-        return f"There are {available_count} available PC(s) right now."
-
-    active_session = Session.query.filter_by(user_id=user.id, end_time=None).order_by(Session.start_time.desc()).first()
-    if any(term in lowered for term in ("session", "playing", "time")):
-        if active_session and active_session.start_time:
-            elapsed = max((now_dt - active_session.start_time).total_seconds(), 0)
-            return f"Your session has been running for {format_duration_compact(elapsed)}."
-        return "You do not have an active session right now."
-
-    return (
-        "I can help with available PCs and session status. "
-        "Try asking about either of those."
-    )
-
-
 @app.before_request
 def bootstrap_schema():
     if not getattr(app, "_schema_ready", False):
         initialize_database()
+
+
+@app.before_request
+def enforce_system_lockdown():
+    """Keep the application unavailable to regular users during maintenance."""
+    if request.endpoint in {
+        "static", "login", "logout", "handle_not_found", "system_maintenance",
+        "auth_google_start", "auth_google_callback",
+    }:
+        return None
+    if not getattr(app, "_schema_ready", False):
+        return None
+    state = db.session.get(SystemState, 1)
+    if not state or not state.lockdown or (current_user.is_authenticated and current_user.is_admin):
+        return None
+    if request.path.startswith('/api/'):
+        return jsonify({"ok": False, "error": "System maintenance is in progress. Only administrators can sign in."}), 503
+    if not current_user.is_authenticated:
+        return redirect(url_for("login", next=request.url))
+    return redirect(url_for("system_maintenance"))
+
+
+def system_lockdown_is_active():
+    """Return the persisted maintenance state when the schema is available."""
+    if not getattr(app, "_schema_ready", False):
+        return False
+    state = db.session.get(SystemState, 1)
+    return bool(state and state.lockdown)
 
 
 @app.before_request
@@ -3251,6 +3360,12 @@ def _wants_json_error():
 
 @app.errorhandler(404)
 def handle_not_found(error):
+    record_system_error(
+        f"Route not found: {request.path}",
+        level="WARNING",
+        source="flask.404",
+        path=request.path,
+    )
     if _wants_json_error():
         return jsonify({'ok': False, 'error': 'The requested resource was not found.'}), 404
     return render_template('error.html', code=404,
@@ -3357,6 +3472,104 @@ def mobile_equipment_history(equipment_id, limit=5):
         "remarks": row.remarks,
         "changed_by": community_display_name(row.actor),
     } for row in rows]
+
+
+@app.route('/api/equipment/scan')
+def api_equipment_scan():
+    """Resolve a public equipment label for the account-free mobile scanner."""
+    qr_value = str(request.args.get('qr', '')).strip()
+    if not qr_value or len(qr_value) > 255:
+        return jsonify({"ok": False, "error": "Scan a Techpuls equipment QR code."}), 400
+
+    qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
+    if not qr or not qr.equipment:
+        return jsonify({"ok": False, "error": "This equipment QR code is unknown or has been deactivated."}), 404
+
+    item = qr.equipment
+    details = serialize_mobile_equipment(item)
+    return jsonify({"ok": True, "equipment": {
+        "equipment_id": item.equipment_id,
+        "equipment_code": item.equipment_code,
+        "equipment_name": item.equipment_name,
+        "category": details.get("category"),
+        "status": details.get("status"),
+    }}), 200
+
+
+def save_public_equipment_scan(qr_value, full_name, program, year_level):
+    """Validate and save a scan submitted from the mobile app or QR landing page."""
+    qr_value = str(qr_value or '').strip()
+    full_name = str(full_name or '').strip()
+    program = str(program or '').strip()
+    year_level = str(year_level or '').strip()
+
+    if not qr_value or len(qr_value) > 255:
+        return None, None, 'Scan a Techpuls equipment QR code first.', 400
+    if not full_name or len(full_name) > 200:
+        return None, None, 'Enter your full name (up to 200 characters).', 400
+    if not program or len(program) > 160:
+        return None, None, 'Enter your program (up to 160 characters).', 400
+    if not year_level or len(year_level) > 40:
+        return None, None, 'Enter your year level (up to 40 characters).', 400
+
+    qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
+    if not qr or not qr.equipment:
+        return None, None, 'This equipment QR code is unknown or has been deactivated.', 404
+
+    submission = CommunityEquipmentScanSubmission(
+        equipment_id=qr.equipment.equipment_id,
+        full_name=full_name,
+        program=program,
+        year_level=year_level,
+    )
+    db.session.add(submission)
+    db.session.commit()
+    return submission, qr, None, 201
+
+
+@app.route('/api/equipment/scan-submissions', methods=['POST'])
+def api_equipment_scan_submission():
+    """Save the student's account-free equipment scan details to the system."""
+    values = request.get_json(silent=True)
+    if not isinstance(values, dict):
+        values = request.form
+    submission, _qr, error_message, status_code = save_public_equipment_scan(
+        values.get('qr'), values.get('full_name'), values.get('program'),
+        values.get('year_level', values.get('year')))
+    if error_message:
+        return jsonify({"ok": False, "error": error_message}), status_code
+    return jsonify({
+        "ok": True,
+        "submission_id": submission.submission_id,
+        "message": "Your equipment scan details were saved to the system.",
+    }), 201
+
+
+@app.route('/mobile/equipment/<qr_value>', methods=['GET', 'POST'])
+def mobile_equipment_link(qr_value):
+    """Open a phone-friendly equipment page directly from a printed QR label."""
+    qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
+    if not qr or not qr.equipment:
+        return render_template('mobile_equipment_scan.html', equipment=None,
+            error_message='This equipment QR code is unknown or has been deactivated.'), 404
+
+    form_values = {
+        'full_name': str(request.form.get('full_name', '')).strip(),
+        'program': str(request.form.get('program', '')).strip(),
+        'year_level': str(request.form.get('year_level', '')).strip(),
+    }
+    if request.method == 'POST':
+        _submission, saved_qr, error_message, status_code = save_public_equipment_scan(
+            qr.qr_value, form_values['full_name'], form_values['program'], form_values['year_level'])
+        if error_message:
+            return render_template('mobile_equipment_scan.html', equipment=qr.equipment,
+                equipment_details=serialize_mobile_equipment(qr.equipment), qr_value=qr.qr_value,
+                form_values=form_values, error_message=error_message), status_code
+        return redirect(url_for('mobile_equipment_link', qr_value=saved_qr.qr_value, saved='1'), code=303)
+
+    return render_template('mobile_equipment_scan.html', equipment=qr.equipment,
+        equipment_details=serialize_mobile_equipment(qr.equipment), qr_value=qr.qr_value,
+        form_values=form_values, saved=request.args.get('saved') == '1')
 
 
 def serialize_mobile_borrowing(borrowing):
@@ -3471,8 +3684,36 @@ def api_mobile_equipment_borrow_request(equipment_id):
         "message": "Borrow request sent for approval."}), 201
 
 
+@app.route('/api/mobile/equipment/<int:equipment_id>/issue', methods=['POST'])
+def api_mobile_equipment_issue(equipment_id):
+    """Submit a mobile equipment concern for authorized staff verification."""
+    user, error = get_mobile_equipment_user_from_token()
+    if error:
+        return error
+    item = db.session.get(CommunityEquipment, equipment_id)
+    title = str(get_request_value('issue_title', '')).strip()
+    description = str(get_request_value('issue_description', '')).strip()
+    if not item or not title or not description:
+        return jsonify({"ok": False, "error": "Issue title and description are required."}), 400
+    identity = ensure_community_user(user)
+    issue = CommunityIssue(
+        equipment_id=item.equipment_id,
+        reported_by=identity.user_id,
+        issue_title=title,
+        issue_description=description,
+    )
+    db.session.add(issue)
+    db.session.flush()
+    change_community_equipment_status(item, 'Under Maintenance', user, f'Issue reported: {title}')
+    community_audit('Reported equipment issue', 'issues', issue.issue_id, new_value=title, actor=identity)
+    db.session.commit()
+    return jsonify({"ok": True, "message": "Issue report submitted for verification."}), 201
+
+
 @app.route('/api/mobile/login', methods=['POST'])
 def api_mobile_login():
+    if system_lockdown_is_active():
+        return jsonify({"ok": False, "error": "System maintenance is in progress. Only administrators can sign in."}), 503
     username = str(get_request_value("username", "")).strip()
     password = str(get_request_value("password", "")).strip()
     if not username or not password:
@@ -3483,6 +3724,8 @@ def api_mobile_login():
         return jsonify({"ok": False, "error": "Invalid credentials"}), 401
     if user.is_admin:
         return jsonify({"ok": False, "error": "Admin accounts are not supported by the mobile client"}), 403
+    if user.role not in {"student", "instructor"}:
+        return jsonify({"ok": False, "error": "The mobile borrower app is available only to students and instructors."}), 403
 
     return jsonify({
         "ok": True,
@@ -3495,6 +3738,50 @@ def api_mobile_login():
         "access_token": create_mobile_api_token(user),
         "app_version": APP_VERSION
     }), 200
+
+
+@app.route('/api/mobile/register', methods=['POST'])
+def api_mobile_register():
+    """Create a borrower account in the server's main and dedicated auth databases."""
+    username = str(get_request_value("username", "")).strip()
+    full_name = str(get_request_value("full_name", "")).strip()
+    password = str(get_request_value("password", ""))
+    role = str(get_request_value("role", "student")).strip().lower()
+
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", username):
+        return jsonify({"ok": False, "error": "Username must be 3-80 letters, numbers, dots, underscores, or hyphens."}), 400
+    if len(full_name) < 2 or len(full_name) > 160:
+        return jsonify({"ok": False, "error": "Enter your full name."}), 400
+    if len(password) < 8:
+        return jsonify({"ok": False, "error": "Password must be at least 8 characters."}), 400
+    if role not in {"student", "instructor"}:
+        return jsonify({"ok": False, "error": "Borrower accounts can only be students or instructors."}), 400
+    if User.query.filter_by(username=username).first() or AuthUser.query.filter_by(username=username).first():
+        return jsonify({"ok": False, "error": "That username is already in use."}), 409
+
+    try:
+        user = User(username=username, full_name=full_name, role=role)
+        user.set_password(password)
+        db.session.add(user)
+        db.session.flush()
+        upsert_auth_credentials(user)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": "That username is already in use."}), 409
+
+    return jsonify({
+        "ok": True,
+        "user_id": user.id,
+        "username": user.username,
+        "full_name": user.full_name,
+        "role": user.role,
+        "can_manage_equipment": False,
+        "can_borrow_equipment": True,
+        "access_token": create_mobile_api_token(user),
+        "app_version": APP_VERSION,
+        "message": "Borrower account created."
+    }), 201
 
 
 @app.route('/api/mobile/pcs', methods=['GET'])
@@ -3610,22 +3897,6 @@ def api_mobile_profile():
     return jsonify({"ok": False, "error": "Unsupported profile action."}), 400
 
 
-@app.route('/api/mobile/ai-chat', methods=['POST'])
-def api_mobile_ai_chat():
-    user, error = get_mobile_user_from_token()
-    if error:
-        return error
-
-    message = str(get_request_value("message", "")).strip()
-    if not message:
-        return jsonify({"ok": False, "error": "message is required"}), 400
-
-    return jsonify({
-        "ok": True,
-        "response": build_mobile_assistant_response(user, message)
-    }), 200
-
-
 @app.route('/favicon.ico')
 def favicon():
     favicon_path = os.path.join(assets_dir, 'pypondo.ico')
@@ -3653,13 +3924,20 @@ def complete_login(user):
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
+    lockdown = system_lockdown_is_active()
     if current_user.is_authenticated:
+        if lockdown and not current_user.is_admin:
+            logout_user()
+            flash('System maintenance is in progress. Only administrators can sign in.', 'error')
+            return render_template('login.html', kiosk_mode=is_kiosk_mode_enabled(), google_oauth_enabled=google_oauth_enabled)
         return redirect(url_for(post_login_endpoint_for_user(current_user)))
     if request.method == 'POST':
         username = request.form['username']
         password = request.form['password']
         user = authenticate_credentials(username, password)
-        if user:
+        if user and lockdown and not user.is_admin:
+            flash('System maintenance is in progress. Only administrators can sign in.', 'error')
+        elif user:
             return complete_login(user)
         else:
             flash('Invalid credentials', 'error')
@@ -3789,6 +4067,10 @@ def auth_google_callback():
     if user is None or not user.is_active:
         db.session.rollback()
         flash('This account is inactive.', 'error')
+        return redirect(url_for('login'))
+    if system_lockdown_is_active() and not user.is_admin:
+        db.session.rollback()
+        flash('System maintenance is in progress. Only administrators can sign in.', 'error')
         return redirect(url_for('login'))
     db.session.commit()
     return complete_login(user)
@@ -4103,18 +4385,21 @@ def equipment_dashboard():
     categories = CommunityEquipmentCategory.query.order_by(CommunityEquipmentCategory.category_name).all() if dashboard_view in {'inventory', 'catalogs'} else []
     laboratories = CommunityLaboratory.query.order_by(CommunityLaboratory.laboratory_name).all() if dashboard_view in {'inventory', 'catalogs'} else []
     statuses = CommunityEquipmentStatus.query.order_by(CommunityEquipmentStatus.status_id).all() if dashboard_view in {'inventory', 'catalogs'} else []
+    conditions = CommunityEquipmentCondition.query.order_by(CommunityEquipmentCondition.condition_id).all() if dashboard_view in {'inventory', 'catalogs'} else []
     priorities = CommunityMaintenancePriority.query.order_by(CommunityMaintenancePriority.severity_level).all() if dashboard_view in {'maintenance', 'catalogs'} else []
     community_users = CommunityUser.query.order_by(CommunityUser.first_name, CommunityUser.last_name).all() if dashboard_view == 'users' else []
     history = CommunityEquipmentStatusHistory.query.order_by(
         CommunityEquipmentStatusHistory.changed_at.desc()).limit(50).all() if dashboard_view == 'reports' else []
+    scan_submissions = CommunityEquipmentScanSubmission.query.order_by(
+        CommunityEquipmentScanSubmission.submitted_at.desc()).limit(200).all() if dashboard_view == 'reports' else []
     return render_template('community_equipment.html', equipment=equipment,
-        categories=categories, laboratories=laboratories, statuses=statuses, priorities=priorities,
+        categories=categories, laboratories=laboratories, statuses=statuses, conditions=conditions, priorities=priorities,
         pending_borrowings=pending_borrowings, active_borrowings=active_borrowings,
         maintenance_requests=requests, schedules=schedules, issues=issues,
         borrowing_history=borrowing_history, return_inspections=return_inspections,
         community_users=community_users, maintenance_records=maintenance_records,
         notifications=notifications, audit_logs=audit_logs,
-        history=history,
+        history=history, scan_submissions=scan_submissions,
         equipment_status=equipment_status, is_manager=True, role=current_user.role,
         dashboard_view=dashboard_view, dashboard_tabs=dashboard_tabs,
         borrower_search=borrower_search, now=datetime.now(),
@@ -4287,6 +4572,16 @@ def community_add_equipment():
     if CommunityEquipment.query.filter_by(equipment_code=code).first():
         flash('That equipment code is already registered.', 'error')
         return redirect(url_for('equipment_dashboard'))
+    initial_status_name = str(request.form.get('initial_status', 'Available')).strip() or 'Available'
+    initial_status = CommunityEquipmentStatus.query.filter_by(status_name=initial_status_name).first()
+    if initial_status is None:
+        flash('Choose an initial condition/status configured by IT management.', 'error')
+        return redirect(url_for('equipment_dashboard'))
+    condition_name = str(request.form.get('condition_status', '')).strip()
+    condition = CommunityEquipmentCondition.query.filter_by(condition_name=condition_name).first()
+    if condition is None:
+        flash('Choose an item condition configured by IT management.', 'error')
+        return redirect(url_for('equipment_dashboard'))
     serial_number = str(request.form.get('serial_number', '')).strip() or None
     if serial_number and CommunityEquipment.query.filter_by(serial_number=serial_number).first():
         flash('That serial number is already registered.', 'error')
@@ -4317,11 +4612,13 @@ def community_add_equipment():
         model=str(request.form.get('model', '')).strip() or None,
         serial_number=serial_number,
         acquisition_date=acquired, acquisition_cost=cost,
-        description=str(request.form.get('description', '')).strip() or None)
+        description=str(request.form.get('description', '')).strip() or None,
+        condition_status=condition.condition_name)
     db.session.add(item)
     db.session.flush()
     community_audit('Registered equipment', 'equipment', item.equipment_id, new_value=code)
-    change_community_equipment_status(item, 'Available', current_user._get_current_object(), 'Initial registration')
+    change_community_equipment_status(item, initial_status.status_name,
+        current_user._get_current_object(), 'Initial registration')
     db.session.add(CommunityEquipmentQRCode(equipment_id=item.equipment_id,
         qr_value=equipment_qr_value(item)))
     db.session.commit()
@@ -4338,6 +4635,7 @@ def community_save_catalog(catalog_type):
         'category': (CommunityEquipmentCategory, 'category_id', 'category_name'),
         'laboratory': (CommunityLaboratory, 'laboratory_id', 'laboratory_name'),
         'status': (CommunityEquipmentStatus, 'status_id', 'status_name'),
+        'condition': (CommunityEquipmentCondition, 'condition_id', 'condition_name'),
         'priority': (CommunityMaintenancePriority, 'priority_id', 'priority_name')
     }
     spec = catalogs.get(catalog_type)
@@ -4361,6 +4659,7 @@ def community_save_catalog(catalog_type):
         if catalog_type == 'category': record = CommunityEquipmentCategory(category_name=name)
         elif catalog_type == 'laboratory': record = CommunityLaboratory(laboratory_name=name)
         elif catalog_type == 'status': record = CommunityEquipmentStatus(status_name=name)
+        elif catalog_type == 'condition': record = CommunityEquipmentCondition(condition_name=name)
         else:
             severity = request.form.get('severity_level', type=int)
             if not severity or severity < 1 or CommunityMaintenancePriority.query.filter_by(severity_level=severity).first():
@@ -4372,6 +4671,10 @@ def community_save_catalog(catalog_type):
             'Available', 'Borrowed', 'Under Maintenance', 'Retired', 'Lost'}:
         flash('The core workflow status names cannot be changed.', 'error')
         return redirect(url_for('equipment_dashboard'))
+    elif catalog_type == 'condition' and name and name != record.condition_name:
+        CommunityEquipment.query.filter_by(condition_status=record.condition_name).update(
+            {'condition_status': name}, synchronize_session=False)
+        record.condition_name = name
     elif name:
         setattr(record, name_field, name)
     if catalog_type == 'laboratory':
@@ -4387,7 +4690,7 @@ def community_save_catalog(catalog_type):
                 flash('Priority severity must be unique.', 'error')
                 return redirect(url_for('equipment_dashboard'))
             record.severity_level = severity
-    if catalog_type in {'category', 'laboratory', 'status', 'priority'}:
+    if catalog_type in {'category', 'laboratory', 'status', 'condition', 'priority'}:
         record.description = str(request.form.get('description', '')).strip() or None
     db.session.flush()
     community_audit('Saved equipment catalog entry', model.__tablename__, getattr(record, id_field), new_value=name or getattr(record, name_field))
@@ -4410,6 +4713,11 @@ def community_edit_equipment(equipment_id):
     serial = str(request.form.get('serial_number', '')).strip() or None
     if not code or not name:
         flash('Equipment code and name are required.', 'error')
+        return redirect(url_for('equipment_dashboard'))
+    condition_status = str(request.form.get('condition_status', '')).strip()
+    condition = CommunityEquipmentCondition.query.filter_by(condition_name=condition_status).first()
+    if condition is None:
+        flash('Choose an item condition configured by IT management.', 'error')
         return redirect(url_for('equipment_dashboard'))
     if CommunityEquipment.query.filter(CommunityEquipment.equipment_code == code,
             CommunityEquipment.equipment_id != item.equipment_id).first():
@@ -4443,15 +4751,18 @@ def community_edit_equipment(equipment_id):
         return redirect(url_for('equipment_dashboard'))
     old_value = json.dumps({'code': item.equipment_code, 'name': item.equipment_name,
         'category': item.category.category_name, 'laboratory': item.laboratory.laboratory_name,
-        'serial_number': item.serial_number, 'description': item.description}, ensure_ascii=False)
+        'serial_number': item.serial_number, 'condition_status': item.condition_status,
+        'description': item.description}, ensure_ascii=False)
     item.equipment_code, item.equipment_name = code, name
     item.category_id, item.laboratory_id = category.category_id, laboratory.laboratory_id
     item.brand = str(request.form.get('brand', '')).strip() or None
     item.model = str(request.form.get('model', '')).strip() or None
     item.serial_number, item.acquisition_date, item.acquisition_cost = serial, acquired, cost
+    item.condition_status = condition.condition_name
     item.description = str(request.form.get('description', '')).strip() or None
     new_value = json.dumps({'code': code, 'name': name, 'category': category_name,
-        'laboratory': lab_name, 'serial_number': serial, 'description': item.description}, ensure_ascii=False)
+        'laboratory': lab_name, 'serial_number': serial, 'condition_status': condition.condition_name,
+        'description': item.description}, ensure_ascii=False)
     community_audit('Updated equipment details', 'equipment', item.equipment_id,
         old_value=old_value, new_value=new_value)
     db.session.commit()
@@ -4759,12 +5070,24 @@ def community_update_status(equipment_id):
 
 
 def equipment_qr_value(item):
-    """Single source of truth for the label payload format.
+    """Mint the token stored behind each equipment QR link.
 
-    Every place that mints or rotates a code must use this, otherwise codes of
-    different shapes end up in the same table and scanners stop matching them.
+    Every place that mints or rotates a code uses this token; the printed QR
+    wraps it in a direct URL to the mobile equipment page.
     """
     return f'PYPONDO-EQUIPMENT:{item.equipment_code}:{uuid.uuid4().hex[:12]}'
+
+
+def equipment_mobile_url(qr):
+    """Build the system URL encoded into a phone-scannable equipment label."""
+    payload = build_public_server_payload()
+    base_url = str(payload.get('server_base_url') or request.url_root).strip().rstrip('/')
+    parsed = http_parse.urlsplit(base_url)
+    if not parsed.scheme or not parsed.netloc:
+        parsed = http_parse.urlsplit(request.url_root.rstrip('/'))
+    prefix = parsed.path.rstrip('/')
+    equipment_path = f"{prefix}/mobile/equipment/{http_parse.quote(qr.qr_value, safe=':')}"
+    return http_parse.urlunsplit((parsed.scheme, parsed.netloc, equipment_path, '', ''))
 
 
 def equipment_qr_visible_to(item):
@@ -4788,7 +5111,8 @@ def community_equipment_qr(equipment_id):
     # Read-only: a GET must never mint a code. Codes are created when the item
     # is registered, or explicitly via the 'create' action on the POST route.
     qr = CommunityEquipmentQRCode.query.filter_by(equipment_id=equipment_id).first()
-    return render_template('equipment_qr.html', qr=qr, item=item)
+    return render_template('equipment_qr.html', qr=qr, item=item,
+        qr_link=equipment_mobile_url(qr) if qr else None)
 
 
 @app.route('/community/qr/<int:equipment_id>/image')
@@ -4805,7 +5129,7 @@ def community_equipment_qr_image(equipment_id):
         from qrcode.constants import ERROR_CORRECT_H
         from qrcode.image.svg import SvgPathImage
         qr_code = qrcode.QRCode(box_size=10, border=4, error_correction=ERROR_CORRECT_H)
-        qr_code.add_data(qr.qr_value)
+        qr_code.add_data(equipment_mobile_url(qr))
         qr_code.make(fit=True)
         image = qr_code.make_image(image_factory=SvgPathImage)
     except ImportError:
@@ -5604,6 +5928,36 @@ def view_logs():
         entries.append({'timestamp': audit.created_at, 'admin_name': who, 'action': detail})
     entries.sort(key=lambda row: row['timestamp'] or datetime.min, reverse=True)
     return render_template('logs.html', logs=entries)
+
+
+@app.route('/admin/system-management', methods=['GET', 'POST'])
+@login_required
+def system_management():
+    if not current_user.is_admin:
+        return redirect(url_for('index'))
+    state = db.session.get(SystemState, 1)
+    if request.method == 'POST':
+        lockdown = request.form.get('action') == 'lockdown'
+        state.lockdown = lockdown
+        state.lockdown_message = (request.form.get('message') or '').strip()[:255] or 'System maintenance is in progress.'
+        state.updated_at = datetime.now()
+        state.updated_by = current_user.username
+        db.session.add(AdminLog(
+            admin_name=current_user.username,
+            action='Enabled system lockdown' if lockdown else 'Disabled system lockdown',
+        ))
+        db.session.commit()
+        flash('System lockdown enabled.' if lockdown else 'System lockdown disabled.', 'success')
+        return redirect(url_for('system_management'))
+
+    errors = SystemErrorLog.query.order_by(SystemErrorLog.timestamp.desc()).limit(500).all()
+    return render_template('system_management.html', system_state=state, errors=errors)
+
+
+@app.route('/system-maintenance')
+def system_maintenance():
+    state = db.session.get(SystemState, 1)
+    return render_template('system_maintenance.html', message=(state.lockdown_message if state else None))
 
 
 @app.route('/admin/terminate-system', methods=['POST'])

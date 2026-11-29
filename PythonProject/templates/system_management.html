@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>System management</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/system_management.css') }}">
+    {% include '_dashboard_container_theme.html' %}
+</head>
+<body>
+{% include '_dashboard_nav.html' %}
+{% set header_title = 'System management' %}
+{% set header_subtitle = 'Operational controls and application errors. Administrator access only.' %}
+{% include '_app_header.html' %}
+<main>
+    <section class="control-panel {% if system_state.lockdown %}locked{% endif %}">
+        <div>
+            <div class="eyebrow">Maintenance control</div>
+            <h2>{{ 'Lockdown is active' if system_state.lockdown else 'System is online' }}</h2>
+            <p>{{ system_state.lockdown_message or 'Regular users can access the system.' }}</p>
+            {% if system_state.updated_by %}<small>Last changed by {{ system_state.updated_by }} at {{ system_state.updated_at.strftime('%Y-%m-%d %H:%M:%S') }}</small>{% endif %}
+        </div>
+        <form method="post" class="lockdown-form">
+            {% if not system_state.lockdown %}
+            <label for="message">Maintenance message</label>
+            <input id="message" name="message" maxlength="255" value="System maintenance is in progress.">
+            <button class="danger" name="action" value="lockdown" type="submit">Put system in lockdown</button>
+            {% else %}
+            <button name="action" value="restore" type="submit">Restore system access</button>
+            {% endif %}
+        </form>
+    </section>
+    <section class="panel">
+        <div class="section-heading"><div><div class="eyebrow">Diagnostics</div><h2>System error log</h2></div><span>{{ errors|length }} recent entries</span></div>
+        <div class="table-scroll"><table>
+            <thead><tr><th>Time</th><th>Level</th><th>Source</th><th>Request</th><th>Message</th></tr></thead>
+            <tbody>{% for error in errors %}<tr><td>{{ error.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td><td><span class="level {{ error.level|lower }}">{{ error.level }}</span></td><td>{{ error.source or 'application' }}</td><td>{{ error.path or 'background task' }}</td><td class="message">{{ error.message }}{% if error.traceback %}<details><summary>Traceback</summary><pre>{{ error.traceback }}</pre></details>{% endif %}</td></tr>{% else %}<tr><td colspan="5" class="empty">No system errors have been recorded.</td></tr>{% endfor %}</tbody>
+        </table></div>
+    </section>
+</main>
+</body>
+</html>

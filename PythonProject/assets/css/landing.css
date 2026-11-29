@@ -63,7 +63,7 @@ h2{font-size:26px;line-height:1.3;letter-spacing:0}
 .cta p{color:var(--muted)}
 footer{border-color:var(--line);color:var(--muted)}
 @media(max-width:850px){h1{font-size:36px}}
-.nav-links a:not(.btn):hover{color:#fff}
+.nav-links a:not(.btn):hover{color:var(--blue)}
 
 /* Extracted inline styles */
 .u-style-1 { font-size:.9rem; }

@@ -53,6 +53,7 @@
   {% endif %}
   {% if current_user.is_admin %}
   <a href="{{ url_for('index') }}" {% if p == '/' %}aria-current="page"{% endif %}><i class="fa-solid fa-network-wired" aria-hidden="true"></i> System</a>
+  <a href="{{ url_for('system_management') }}" {% if p.startswith('/admin/system-management') %}aria-current="page"{% endif %}><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> System management</a>
   {% endif %}
    <span class="dash-nav-group-label">Account</span>
   <a href="{{ url_for('profile.profile_page') }}" {% if p.startswith('/profile') %}aria-current="page"{% endif %}><i class="fa-solid fa-user" aria-hidden="true"></i> Profile</a>
