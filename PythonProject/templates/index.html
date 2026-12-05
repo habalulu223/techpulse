@@ -315,7 +315,7 @@
             </div>
             <div class="inline">
                 <a class="btn" href="{{ url_for('profile.profile_page') }}">Open profile</a>
-                <a class="btn btn-secondary" href="{{ url_for('logout') }}">Log out</a>
+                <form class="inline logout-form" method="post" action="{{ url_for('logout') }}"><button class="btn btn-secondary" type="submit">Log out</button></form>
             </div>
         </section>
         {% endif %}

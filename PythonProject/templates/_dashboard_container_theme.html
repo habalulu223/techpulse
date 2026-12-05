@@ -7,6 +7,9 @@
   root.setAttribute("data-font", prefs.font);
   root.setAttribute("data-font-size", prefs.size);
 }());
+window.addEventListener('pageshow', function (event) {
+  if (event.persisted) window.location.reload();
+});
 </script>
 {% endif %}
 <link rel="stylesheet" href="{{ url_for('static', filename='professional.css') }}">

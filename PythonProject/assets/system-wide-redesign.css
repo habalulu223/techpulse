@@ -290,3 +290,55 @@ html[data-theme="dark"] body:has(.qr-card) { background:#0d1726!important; }
 @media(max-width:1100px){.asset-head-cards{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 @media(max-width:620px){.asset-head-cards,.equipment-fields{grid-template-columns:1fr!important}.dashboard-tile{min-height:165px}.row .inline{flex-wrap:wrap}.row .inline form{flex:1 1 100%}}
 
+/* Logout is an explicit POST button inside the shared sidebar. */
+.dash-nav .dash-logout-form { display:block!important;width:100%;margin:auto 0 0!important; }
+.dash-nav button.dash-logout { display:flex!important;align-items:center;justify-content:flex-start;gap:12px;width:100%;min-height:46px;margin:0!important;padding:11px 13px!important;border:1px solid rgba(255,255,255,.2)!important;border-radius:11px!important;background:rgba(255,255,255,.08)!important;color:#ffe1e5!important;-webkit-text-fill-color:#ffe1e5!important;box-shadow:none!important;text-align:left; }
+.dash-nav button.dash-logout:hover,.dash-nav button.dash-logout:focus-visible { background:rgba(255,255,255,.16)!important;color:#fff!important;-webkit-text-fill-color:#fff!important; }
+.dash-nav button.dash-logout:active { background:#223b58!important;color:#fff!important;-webkit-text-fill-color:#fff!important; }
+@media(max-width:1024px){.dash-nav .dash-logout-form{width:auto;margin:0 0 0 auto!important;}}
+
+/* Maintenance triggers are disclosure controls styled as real, high-contrast buttons. */
+body:has(.equipment-card) .maintenance-action { margin:8px 0!important;border:0!important;padding:0!important; }
+body:has(.equipment-card) .maintenance-action .btn {
+ box-sizing:border-box;appearance:none;display:inline-flex;align-items:center;justify-content:center;
+ min-height:46px;padding:11px 14px!important;border:1px solid #145a70!important;border-radius:9px!important;
+ font:inherit!important;font-weight:700!important;line-height:1.3;text-align:center;text-decoration:none;
+ box-shadow:none!important;text-shadow:none!important;-webkit-tap-highlight-color:transparent;
+ transition:background-color .15s ease,color .15s ease,border-color .15s ease;
+}
+body:has(.equipment-card) .maintenance-action .btn-outline { background:#fff!important;color:#145a70!important;-webkit-text-fill-color:#145a70!important; }
+body:has(.equipment-card) .maintenance-action .btn-primary { background:#176b87!important;color:#fff!important;-webkit-text-fill-color:#fff!important; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger.btn {
+ display:inline-flex!important;align-items:center;justify-content:center;gap:8px;
+ width:fit-content;max-width:100%;min-height:46px;padding:11px 14px!important;margin:0!important;
+ border:1px solid #145a70!important;border-radius:9px!important;
+ background:#fff!important;color:#145a70!important;-webkit-text-fill-color:#145a70!important;
+ box-shadow:none!important;text-shadow:none!important;text-align:center;font:inherit!important;
+ font-weight:700!important;line-height:1.3;white-space:normal;cursor:pointer;list-style:none;
+ -webkit-tap-highlight-color:transparent;transition:background-color .15s ease,color .15s ease,border-color .15s ease;
+}
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger::-webkit-details-marker { display:none; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger::marker { content:""; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger::before,
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger::after { content:none!important;display:none!important; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger:hover { background:#eaf3f6!important;color:#104b7d!important;-webkit-text-fill-color:#104b7d!important;border-color:#176b87!important; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger[aria-disabled="true"] { background:#eef1f6!important;color:#536174!important;-webkit-text-fill-color:#536174!important;border-color:#b8c2d0!important;cursor:not-allowed;opacity:1; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger:focus-visible { outline:3px solid #176b87!important;outline-offset:3px; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger:active { background:#104b7d!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border-color:#104b7d!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)!important;transform:none!important; }
+body:has(.equipment-card) .maintenance-action-form button.btn-primary {
+ display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;min-width:150px;
+ padding:11px 16px!important;border:1px solid #145a70!important;border-radius:9px!important;
+ background:#176b87!important;color:#fff!important;-webkit-text-fill-color:#fff!important;
+ box-shadow:none!important;text-shadow:none!important;font:inherit!important;font-weight:700!important;
+ -webkit-tap-highlight-color:transparent;transition:background-color .15s ease,border-color .15s ease;
+}
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:hover,
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:focus-visible { background:#145a70!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border-color:#104b7d!important; }
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:focus-visible { outline:3px solid #176b87!important;outline-offset:3px; }
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:active { background:#104b7d!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border-color:#104b7d!important;transform:none!important; }
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:disabled { background:#536174!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border-color:#536174!important;cursor:wait;opacity:1; }
+body:has(.equipment-card) .maintenance-action-form button.is-loading { cursor:wait; }
+.btn-spinner { width:15px;height:15px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:btn-spin .7s linear infinite; }
+@keyframes btn-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce){.btn-spinner{animation-duration:1.5s}}
+

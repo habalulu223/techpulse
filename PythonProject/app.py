@@ -3187,10 +3187,38 @@ def post_login_endpoint_for_user(user):
 
 
 def resolve_safe_next_url():
-    next_url = (request.args.get("next") or "").strip()
-    if next_url.startswith("/") and not next_url.startswith("//"):
-        return next_url
-    return None
+    return resolve_safe_next_url_from_value(request.args.get("next"))
+
+
+def resolve_safe_next_url_from_value(next_url):
+    """Accept only a same-site relative path, excluding logout targets."""
+    next_url = (next_url or "").strip()
+    if (not next_url or next_url.startswith("//") or "\\" in next_url
+            or any(ord(char) < 32 for char in next_url)):
+        return None
+    try:
+        parsed = http_parse.urlsplit(next_url)
+    except ValueError:
+        return None
+    if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
+        return None
+    decoded_path = http_parse.unquote(parsed.path)
+    if (decoded_path.startswith("//") or "\\" in decoded_path
+            or decoded_path.rstrip("/").casefold() == "/logout"):
+        return None
+    return http_parse.urlunsplit(("", "", parsed.path, parsed.query, ""))
+
+
+@login_manager.unauthorized_handler
+def redirect_unauthorized_user():
+    """Send unauthenticated users to login with a safe local return path."""
+    target = request.full_path
+    if target.endswith("?"):
+        target = target[:-1]
+    safe_target = resolve_safe_next_url_from_value(target)
+    if safe_target:
+        return redirect(url_for("login", next=safe_target))
+    return redirect(url_for("login"))
 
 
 def get_request_data():
@@ -3311,6 +3339,17 @@ def bootstrap_schema():
         initialize_database()
 
 
+@app.after_request
+def prevent_authenticated_page_caching(response):
+    """Keep protected HTML, login, and logout responses out of browser caches."""
+    if (response.mimetype == "text/html"
+            and (session.get("_user_id") or request.endpoint in {"login", "logout"})):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
+
 @app.before_request
 def enforce_system_lockdown():
     """Keep the application unavailable to regular users during maintenance."""
@@ -3327,7 +3366,8 @@ def enforce_system_lockdown():
     if request.path.startswith('/api/'):
         return jsonify({"ok": False, "error": "System maintenance is in progress. Only administrators can sign in."}), 503
     if not current_user.is_authenticated:
-        return redirect(url_for("login", next=request.url))
+        target = request.full_path[:-1] if request.full_path.endswith("?") else request.full_path
+        return redirect(url_for("login", next=target))
     return redirect(url_for("system_maintenance"))
 
 
@@ -3950,16 +3990,29 @@ def login():
     return render_template('login.html', kiosk_mode=is_kiosk_mode_enabled(), google_oauth_enabled=google_oauth_enabled)
 
 
-@app.route('/logout')
-@login_required
+@app.route('/logout', methods=['GET', 'POST'])
 def logout():
-    active_session = Session.query.filter_by(user_id=current_user.id, end_time=None).order_by(Session.start_time.desc()).first()
+    # Keep old links and browser prefetches harmless; only explicit POST signs out.
+    if request.method != 'POST':
+        if current_user.is_authenticated:
+            return redirect(url_for(post_login_endpoint_for_user(current_user)))
+        return redirect(url_for('login'))
+
+    active_session = None
+    if current_user.is_authenticated:
+        active_session = Session.query.filter_by(user_id=current_user.id, end_time=None).order_by(Session.start_time.desc()).first()
     if active_session:
         finalize_session(active_session)
         db.session.commit()
     logout_user()
-    flash('Logged out.', 'info')
-    return redirect(url_for('login'))
+    session.clear()
+    response = redirect(url_for('login'))
+    response.delete_cookie(
+        app.config.get('SESSION_COOKIE_NAME', 'session'),
+        path=app.config.get('SESSION_COOKIE_PATH') or '/',
+        domain=app.config.get('SESSION_COOKIE_DOMAIN'),
+    )
+    return response
 
 
 def google_oauth_redirect_uri():

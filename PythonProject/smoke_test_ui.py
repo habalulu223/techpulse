@@ -159,7 +159,7 @@ with patch.object(app_module, 'get_gateway_client_scan', return_value=scan) as d
     check('admin sees gateway discovery', page.status_code == 200 and b'Gateway discovery' in page.data)
     check('admin can select discovered PCs', b'name="selected_ips"' in page.data
         and b'Save selected PCs' in page.data)
-    client.get('/logout')
+    client.post('/logout')
     client.post('/login', data={'username': 'gateway_dean_test', 'password': 'local-test-only'})
     page = client.get('/dean/pcs')
     check('dean sees gateway and mapped devices', page.status_code == 200
@@ -186,7 +186,7 @@ with patch.object(app_module, 'get_gateway_client_scan', return_value=scan) as d
     discovery.return_value = dict(scan, clients=[{'ip': '10.88.0.3', 'mapped_pc_name': '<script>alert(1)</script>'}])
     page = client.get('/dean/pcs')
     check('discovered device names are escaped', b'&lt;script&gt;alert(1)&lt;/script&gt;' in page.data)
-    client.get('/logout')
+    client.post('/logout')
     discovery.reset_mock()
     check('anonymous users cannot view discovery', client.get('/dean/pcs').status_code == 302)
     check('anonymous requests do not start discovery', not discovery.called)

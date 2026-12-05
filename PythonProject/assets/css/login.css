@@ -512,6 +512,14 @@ body .login-box .divider::after { background: #e4e9f0; }
 body .login-box button.password-toggle:hover { background: #eaf3f6 !important; color: #176b87 !important; }
 body .login-box button.password-toggle:hover svg { color: #176b87 !important; stroke: #176b87 !important; }
 
+/* The login form must remain available even if the optional startup animation fails. */
+body.login-intro .login-shell { visibility: visible !important; }
+body.login-intro .login-box {
+    visibility: visible !important;
+    opacity: 1 !important;
+    transform: none !important;
+}
+
 .login-back {
     color: #fff !important;
     background: #176b87 !important;

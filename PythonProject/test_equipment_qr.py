@@ -67,7 +67,7 @@ def client(app):
 
 
 def login(client, username):
-    client.get('/logout')
+    client.post('/logout')
     response = client.post('/login', data={'username': username, 'password': PASSWORD})
     assert response.status_code in (200, 302), f'login failed for {username}'
 
