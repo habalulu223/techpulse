@@ -43,6 +43,10 @@ function resetCatalogForm(){
   document.getElementById('catalogSettingsTitle').textContent = 'New catalog item';
   document.getElementById('catalogSettingsModal').classList.remove('hidden');
 }
+document.addEventListener('submit', function (event) {
+  var form = event.target.closest('form[data-confirm]');
+  if (form && !window.confirm(form.getAttribute('data-confirm'))) event.preventDefault();
+});
 window.addEventListener('keydown', function(event){
   if (event.key === 'Escape') closeCatalogSettings();
 });

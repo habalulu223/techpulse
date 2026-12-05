@@ -129,3 +129,23 @@ main .gateway-selector { display: flex; align-items: flex-end; flex-wrap: wrap; 
   header { align-items: flex-start; flex-wrap: wrap; }
   .dean-head-actions { justify-content: flex-start; }
 }
+
+.gateway-selector { align-items: stretch !important; }
+.gateway-selector .gateway-field { min-width: min(100%, 280px); }
+.gateway-selector select { width: 100%; min-height: 44px; border: 1px solid var(--tp-line); border-radius: 8px; }
+.gateway-selector > button { min-height: 44px; }
+.status-chart-grid > div { padding: 12px; border: 1px solid var(--tp-line); border-radius: 9px; background: var(--tp-surface); }
+.status-chart-label { color: var(--tp-ink) !important; font-size: 15px; font-weight: 650; }
+.status-chart-label b { color: var(--tp-ink) !important; font-size: 20px; }
+.status-chart-track { height: 11px; background: var(--tp-line); }
+.gateway-discovery .muted, .gateway-settings .muted { color: var(--tp-muted) !important; }
+.gateway-pc-select { color: var(--tp-ink) !important; }
+.empty-state { margin: 14px 0 0; padding: 14px 16px; border: 1px dashed var(--tp-line); border-radius: 9px; color: var(--tp-muted); }
+html[data-theme="dark"] .status-chart-grid > div { background: #18273c; }
+html[data-theme="dark"] .room-nav a:hover, html[data-theme="dark"] .room-nav a.active { background: #1b2c42; }
+@media (max-width: 520px) {
+  .status-chart-heading { align-items: flex-start; flex-direction: column; }
+  .gateway-selector .gateway-field, .gateway-selector > button { width: 100%; flex-basis: 100%; }
+  .gateway-settings, .gateway-discovery { padding: 16px !important; }
+  .room-nav a { min-width: 115px; }
+}

@@ -83,6 +83,7 @@
           </div>
         {% endfor %}
       </div>
+      {% if not chart_total %}<p class="empty-state">No PCs are saved yet. Choose a gateway and save discovered PCs to build this overview.</p>{% endif %}
     </section>
     {% if room_networks and selected_network %}
       <section id="gateway-discovery" class="panel gateway-discovery" aria-labelledby="gateway-heading">

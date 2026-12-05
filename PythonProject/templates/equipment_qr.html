@@ -5,47 +5,48 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ item.equipment_name }} QR | TechPulse</title>
   <link rel="icon" href="{{ url_for('app_icon') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/equipment_qr.css') }}"></head>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/equipment_qr.css') }}">
+  {% include '_dashboard_container_theme.html' %}</head>
 <body>
-  {% include '_animated_background.html' %}
   <main class="qr-card">
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
     {% endwith %}
-    <div class="eyebrow">TechPulse equipment identification</div>
+    <div class="eyebrow print-hide">TechPulse equipment identification</div>
     <h1>{{ item.equipment_name }}</h1>
-    <p class="description">Scan this label with a phone to open this equipment record and student scan form.</p>
+    <p class="description print-hide">Scan this label with a phone to open this equipment record and student scan form.</p>
     {% if qr %}
-      <span class="status {{ 'active' if qr.is_active else 'inactive' }}">{{ 'Active' if qr.is_active else 'Inactive' }}</span>
+      <span class="status {{ 'active' if qr.is_active else 'inactive' }} print-hide">{{ 'Active' if qr.is_active else 'Inactive' }}</span>
     {% else %}
       <span class="status none">Not generated</span>
     {% endif %}
     {% if qr %}
       <img class="qr-image" src="{{ url_for('community_equipment_qr_image', equipment_id=item.equipment_id) }}" alt="QR code for {{ item.equipment_name }}">
     {% else %}
-      <p class="qr-missing">This item has no QR code yet. Generate one to print a label.</p>
+      <p class="qr-missing print-hide">This item has no QR code yet. Generate one to print a label.</p>
     {% endif %}
-    <div class="meta">
+    <div class="meta print-hide">
       <span>Code: {{ item.equipment_code }}</span>
       <span>Category: {{ item.category.category_name if item.category else 'Uncategorized' }} &middot; Laboratory: {{ item.laboratory.laboratory_name if item.laboratory else 'Unassigned' }}</span>
       {% if item.serial_number %}<span>Serial: {{ item.serial_number }}</span>{% endif %}
       {% if qr and qr.generated_at %}<span>Generated: {{ qr.generated_at.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}
     </div>
-    {% if qr %}<div class="payload"><strong>Mobile equipment link</strong><br><a href="{{ qr_link }}">{{ qr_link }}</a><br><small>QR value for manual scanning: {{ qr.qr_value }}</small></div>{% endif %}
+    {% if qr %}<div class="payload print-hide"><strong>Mobile equipment link</strong><div class="copy-link-row"><code class="link-preview">{{ qr_link|truncate(42, true, '…') }}</code><button type="button" id="copy-equipment-link" data-link="{{ qr_link }}">Copy link</button></div><small id="copy-link-status" role="status"></small><small>QR value for manual scanning: {{ qr.qr_value }}</small></div>{% endif %}
     <div class="actions">
       {% if qr %}
-        <button type="button" onclick="window.print()">Print label</button>
+        <button type="button" data-action="print">Print label</button>
         <a class="secondary" href="{{ url_for('community_equipment_qr_image', equipment_id=item.equipment_id) }}" download="equipment-{{ item.equipment_code }}-qr.svg">Download SVG</a>
       {% endif %}
       {% if current_user.can_manage_equipment %}
-        <form method="post" action="{{ url_for('community_manage_equipment_qr', equipment_id=item.equipment_id) }}">
+        <form method="post" action="{{ url_for('community_manage_equipment_qr', equipment_id=item.equipment_id) }}" data-confirm="Regenerate or update this QR code? The previous code may stop working.">
           <input type="hidden" name="action" value="{{ 'create' if not qr else ('activate' if not qr.is_active else 'regenerate') }}">
           <button class="secondary" type="submit">{{ 'Generate QR code' if not qr else ('Reactivate QR code' if not qr.is_active else 'Regenerate QR code') }}</button>
         </form>
       {% endif %}
       <a class="secondary" href="{{ url_for('equipment_dashboard' if current_user.can_manage_equipment else 'borrower_dashboard', view='inventory') }}">Back to inventory</a>
     </div>
-    {% if qr and not qr.is_active %}<p class="hint">This code is deactivated, so scanners will reject it. Reactivate it or print a replacement label.</p>{% endif %}
+    {% if qr and not qr.is_active %}<p class="hint print-hide">This code is deactivated, so scanners will reject it. Reactivate it or print a replacement label.</p>{% endif %}
   </main>
+  <script src="{{ url_for('static', filename='js/equipment_qr.js') }}" defer></script>
 </body>
 </html>
