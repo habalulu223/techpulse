@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>PC Station Monitoring · TechPulse</title>
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">{% include '_dashboard_container_theme.html' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/qr.css') }}">
+    {% include '_dashboard_container_theme.html' %}
 </head>
 <body>
     {% include '_dashboard_nav.html' %}

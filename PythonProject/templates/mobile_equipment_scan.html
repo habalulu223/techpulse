@@ -25,13 +25,18 @@
     .message.error { border-color: #f0d4d5; color: #a14f53; background: #fff5f5; }
     form { display: grid; gap: 14px; margin-top: 16px; }
     label { display: grid; gap: 7px; color: #52657d; font-size: .82rem; font-weight: 700; }
-    input { width: 100%; min-height: 47px; padding: 0 12px; border: 1px solid #d8e1eb; border-radius: 10px; outline: none; color: #283e59; background: #fff; font: inherit; font-size: .9rem; font-weight: 400; }
-    input:focus { border-color: #7aa2cf; box-shadow: 0 0 0 3px rgba(88, 137, 190, .12); }
+    input, textarea { width: 100%; min-height: 47px; padding: 11px 12px; border: 1px solid #d8e1eb; border-radius: 10px; outline: none; color: #283e59; background: #fff; font: inherit; font-size: .9rem; font-weight: 400; }
+    textarea { min-height: 116px; resize: vertical; line-height: 1.45; }
+    input:focus, textarea:focus { border-color: #7aa2cf; box-shadow: 0 0 0 3px rgba(88, 137, 190, .12); }
     button { min-height: 49px; margin-top: 3px; border: 0; border-radius: 11px; color: #fff; background: #2f659f; font: inherit; font-weight: 700; cursor: pointer; }
     button:hover { background: #254f7e; }
+    button:disabled { opacity: .7; cursor: wait; }
+    .staff-note { margin: 14px 0 0; padding: 11px 12px; border-radius: 9px; color: #4f6680; background: #f2f6fb; font-size: .82rem; line-height: 1.45; }
     .footer { margin: 15px 0 0; color: #8794a5; font-size: .73rem; line-height: 1.45; text-align: center; }
     @media (max-width: 440px) { body { padding: 14px 10px 26px; } .card { padding: 18px; } }
   </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='professional.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='system-wide-redesign.css') }}">
 </head>
 <body>
   <main>
@@ -39,7 +44,7 @@
     <section class="card">
       {% if error_message %}<p class="message error" role="alert">{{ error_message }}</p>{% endif %}
       {% if equipment %}
-        {% if saved %}<p class="message" role="status">Your details were saved to the TechPulse system.</p>{% endif %}
+        {% if saved_reference %}<p class="message" role="status"><strong>Waiting for custodian approval</strong><br>Reference number: {{ saved_reference }}</p>{% endif %}
         <p class="eyebrow">EQUIPMENT RECORD</p>
         <h1>{{ equipment.equipment_name }}</h1>
         <div class="equipment-meta">
@@ -47,10 +52,13 @@
           {% if equipment_details.category %}<span>{{ equipment_details.category }}</span>{% endif %}
           {% if equipment_details.status %}<span class="status">{{ equipment_details.status }}</span>{% endif %}
         </div>
-        <p class="intro">Enter your student details below to save this equipment scan.</p>
-        {% if not saved %}
+        <p class="intro">Request to borrow this equipment. A laboratory custodian will review your request.</p>
+        {% if not saved_reference %}
           <h2>Student details</h2>
-          <form method="post" action="{{ url_for('mobile_equipment_link', qr_value=qr_value) }}">
+          {% if equipment_details.status != 'Available' %}<p class="message error" role="status">This equipment is not currently available to borrow.</p>{% endif %}
+          <form id="student-borrow-form" method="post" action="{{ url_for('mobile_equipment_link', qr_value=qr_value) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="submission_key" value="{{ submission_key }}">
             <label>Full name
               <input name="full_name" autocomplete="name" maxlength="200" required value="{{ form_values.full_name if form_values is defined else '' }}" placeholder="Enter your full name">
             </label>
@@ -60,7 +68,14 @@
             <label>Year
               <input name="year_level" maxlength="40" required value="{{ form_values.year_level if form_values is defined else '' }}" placeholder="e.g. 2nd year">
             </label>
-            <button type="submit">Submit details</button>
+            <label>Purpose
+              <textarea name="purpose" maxlength="4000" required placeholder="What do you need this equipment for?">{{ form_values.purpose if form_values is defined else '' }}</textarea>
+            </label>
+            <label>Expected return date
+              <input type="date" name="expected_return_date" min="{{ today.isoformat() }}" required value="{{ form_values.expected_return_date if form_values is defined else '' }}">
+            </label>
+            <p class="staff-note">Laboratory custodians will see your name, program, year, equipment, purpose, and expected return date.</p>
+            <button type="submit" {% if equipment_details.status != 'Available' %}disabled{% endif %}>Request equipment</button>
           </form>
         {% endif %}
       {% else %}
@@ -69,7 +84,14 @@
         <p class="intro">This QR link is invalid or no longer active. Ask staff for a current equipment label.</p>
       {% endif %}
     </section>
-    <p class="footer">Submitted details are saved with the equipment record and submission time.</p>
+    <p class="footer">Your request is linked to this equipment record and submission time.</p>
   </main>
+  <script>
+    const form = document.getElementById('student-borrow-form');
+    form?.addEventListener('submit', () => {
+      const button = form.querySelector('button[type="submit"]');
+      if (button) { button.disabled = true; button.textContent = 'Sending…'; }
+    });
+  </script>
 </body>
 </html>

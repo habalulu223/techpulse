@@ -15,9 +15,11 @@ import base64
 import glob
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timedelta
 
 # PYPONDO_DATA_DIR and PYPONDO_SECRET_KEY are read at app import time to build
 # the database URIs, so they must be set before app.py is imported.
@@ -36,7 +38,12 @@ from app import (  # noqa: E402
     CommunityEquipment,
     CommunityEquipmentCategory,
     CommunityEquipmentQRCode,
+    CommunityEquipmentStatus,
+    CommunityEquipmentStatusHistory,
     CommunityLaboratory,
+    CommunityBorrowing,
+    CommunityBorrowingItem,
+    CommunityMaintenanceRequest,
     PC,
     User,
     db,
@@ -57,7 +64,7 @@ def _uniq(prefix):
 @pytest.fixture(scope='session')
 def app():
     with app_module.app.app_context():
-        db.create_all()
+        app_module.initialize_database()
     return app_module.app
 
 
@@ -118,6 +125,11 @@ def make_equipment(app):
                 owner_user_id=owner_identity_id)
             db.session.add(item)
             db.session.flush()
+            available = CommunityEquipmentStatus.query.filter_by(status_name='Available').first()
+            actor = app_module.get_qr_scan_requester()
+            db.session.add(CommunityEquipmentStatusHistory(
+                equipment_id=item.equipment_id, status_id=available.status_id,
+                changed_by=actor.user_id, remarks='Test equipment starts available.'))
             qr = None
             if with_code:
                 qr = CommunityEquipmentQRCode(equipment_id=item.equipment_id,
@@ -141,9 +153,197 @@ def qr_is_active(equipment_id, app):
         return row.is_active if row else None
 
 
+def submit_public_qr_request(client, qr_value, full_name='Avery Student'):
+    page = client.get(f'/mobile/equipment/{qr_value}')
+    assert page.status_code == 200
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+    submission_key = re.search(rb'name="submission_key" value="([^"]+)"', page.data).group(1).decode()
+    response = client.post(f'/mobile/equipment/{qr_value}', data={
+        'csrf_token': csrf,
+        'submission_key': submission_key,
+        'full_name': full_name,
+        'program': 'Computer Science',
+        'year_level': '2nd year',
+        'purpose': 'Complete a lab assignment',
+        'expected_return_date': (datetime.now().date() + timedelta(days=2)).isoformat(),
+    })
+    return response, submission_key
+
+
 # ---------------------------------------------------------------------------
 # The label GET route must be read-only
 # ---------------------------------------------------------------------------
+
+def test_qr_request_is_pending_deduplicated_and_not_maintenance(client, make_equipment, app):
+    _, _, qr_value = make_equipment()
+    with app.app_context():
+        maintenance_before = CommunityMaintenanceRequest.query.count()
+    response, old_key = submit_public_qr_request(client, qr_value)
+    assert response.status_code == 303
+    confirmation = client.get(response.headers['Location'])
+    assert b'Waiting for custodian approval' in confirmation.data
+    assert b'BR-' in confirmation.data
+
+    with app.app_context():
+        borrowing = CommunityBorrowing.query.filter_by(submission_key=old_key).one()
+        assert borrowing.borrowing_status == 'Pending'
+        assert borrowing.student_name == 'Avery Student'
+        assert borrowing.student_program == 'Computer Science'
+        assert borrowing.student_year == '2nd year'
+        assert borrowing.purpose == 'Complete a lab assignment'
+        assert borrowing.items[0].equipment.equipment_id == CommunityEquipmentQRCode.query.filter_by(
+            qr_value=qr_value).one().equipment_id
+        assert CommunityMaintenanceRequest.query.count() == maintenance_before
+        borrowing_id = borrowing.borrowing_id
+
+    # Replaying the same token after double-click/retry returns the same record.
+    with client.session_transaction() as session:
+        csrf_token = session['_network_csrf_token']
+    replay = client.post(f'/mobile/equipment/{qr_value}', data={
+        'csrf_token': csrf_token,
+        'submission_key': old_key,
+        'full_name': 'Avery Student', 'program': 'Computer Science', 'year_level': '2nd year',
+        'purpose': 'Complete a lab assignment',
+        'expected_return_date': (datetime.now().date() + timedelta(days=2)).isoformat(),
+    })
+    assert replay.status_code == 303
+    with app.app_context():
+        assert CommunityBorrowing.query.filter_by(submission_key=old_key).count() == 1
+        assert db.session.get(CommunityBorrowing, borrowing_id) is not None
+
+
+def test_qr_pending_requests_require_staff_approval_and_return_inspection(client, make_equipment, app):
+    equipment_id, _, qr_value = make_equipment()
+    first_response, _ = submit_public_qr_request(client, qr_value, 'Jordan First')
+    second_client = app.test_client()
+    second_response, _ = submit_public_qr_request(second_client, qr_value, 'Taylor Second')
+    assert first_response.status_code == second_response.status_code == 303
+
+    with app.app_context():
+        requests = CommunityBorrowing.query.filter_by(borrowing_status='Pending').order_by(
+            CommunityBorrowing.borrowing_id).all()
+        first_id, second_id = requests[-2].borrowing_id, requests[-1].borrowing_id
+
+    username, _, _ = make_user(app, 'laboratory_custodian')
+    login(client, username)
+    queue = client.get('/equipment?view=approvals')
+    assert queue.status_code == 200
+    assert b'Jordan First' in queue.data and b'Taylor Second' in queue.data
+    approved = client.post(f'/community/borrowing/{first_id}/review', data={'decision': 'approve'})
+    assert approved.status_code == 302
+    competing = client.post(f'/community/borrowing/{second_id}/review', data={'decision': 'approve'})
+    assert competing.status_code == 302
+
+    with app.app_context():
+        first = db.session.get(CommunityBorrowing, first_id)
+        second = db.session.get(CommunityBorrowing, second_id)
+        assert first.borrowing_status == 'Borrowed'
+        assert second.borrowing_status == 'Declined'
+        assert second.review_reason == 'This equipment was approved for another pending request.'
+        assert CommunityEquipmentStatusHistory.query.filter_by(
+            equipment_id=equipment_id).order_by(CommunityEquipmentStatusHistory.status_history_id.desc()).first().status.status_name == 'Borrowed'
+        borrowed_line_id = first.items[0].borrowing_item_id
+
+    # A non-staff borrower cannot approve even when they know the route.
+    student_name, _, _ = make_user(app, 'student')
+    unauthorized = app.test_client()
+    login(unauthorized, student_name)
+    private_queue = unauthorized.get('/equipment?view=approvals')
+    assert private_queue.status_code == 302
+    assert b'Jordan First' not in private_queue.data and b'Taylor Second' not in private_queue.data
+    unauthorized.post(f'/community/borrowing/{second_id}/review', data={'decision': 'approve'})
+    with app.app_context():
+        assert db.session.get(CommunityBorrowing, second_id).borrowing_status == 'Declined'
+
+    checked_in = client.post(f'/community/return/{borrowed_line_id}', data={
+        'condition_status': 'Good', 'remarks': 'Returned in good condition.'})
+    assert checked_in.status_code == 302
+    with app.app_context():
+        first = db.session.get(CommunityBorrowing, first_id)
+        assert first.borrowing_status == 'Returned'
+        latest = CommunityEquipmentStatusHistory.query.filter_by(equipment_id=equipment_id).order_by(
+            CommunityEquipmentStatusHistory.status_history_id.desc()).first()
+        assert latest.status.status_name == 'Available'
+
+
+def test_qr_rejection_requires_reason_and_leaves_equipment_available(client, make_equipment, app):
+    equipment_id, _, qr_value = make_equipment()
+    response, _ = submit_public_qr_request(client, qr_value, 'Morgan Reject')
+    assert response.status_code == 303
+    with app.app_context():
+        borrowing_id = CommunityBorrowing.query.order_by(CommunityBorrowing.borrowing_id.desc()).first().borrowing_id
+    username, _, _ = make_user(app, 'laboratory_custodian')
+    login(client, username)
+    no_reason = client.post(f'/community/borrowing/{borrowing_id}/review', data={'decision': 'decline'})
+    assert no_reason.status_code == 302
+    with app.app_context():
+        assert db.session.get(CommunityBorrowing, borrowing_id).borrowing_status == 'Pending'
+    rejected = client.post(f'/community/borrowing/{borrowing_id}/review', data={
+        'decision': 'decline', 'reason': 'Please use the online reservation schedule.'})
+    assert rejected.status_code == 302
+    with app.app_context():
+        borrowing = db.session.get(CommunityBorrowing, borrowing_id)
+        assert borrowing.borrowing_status == 'Declined'
+        assert borrowing.review_reason == 'Please use the online reservation schedule.'
+        latest = CommunityEquipmentStatusHistory.query.filter_by(equipment_id=equipment_id).order_by(
+            CommunityEquipmentStatusHistory.status_history_id.desc()).first()
+        assert latest.status.status_name == 'Available'
+
+
+def test_qr_scan_rejects_missing_csrf_past_dates_and_unavailable_equipment(client, make_equipment, app):
+    equipment_id, _, qr_value = make_equipment()
+    page = client.get(f'/mobile/equipment/{qr_value}')
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+    key = re.search(rb'name="submission_key" value="([^"]+)"', page.data).group(1).decode()
+    fields = {
+        'submission_key': key,
+        'full_name': 'Casey Student',
+        'program': 'Information Technology',
+        'year_level': '1st year',
+        'purpose': 'Borrow for class',
+        'expected_return_date': (datetime.now().date() - timedelta(days=1)).isoformat(),
+    }
+    no_csrf = client.post(f'/mobile/equipment/{qr_value}', data=fields)
+    assert no_csrf.status_code == 400
+    fields['csrf_token'] = csrf
+    past_date = client.post(f'/mobile/equipment/{qr_value}', data=fields)
+    assert past_date.status_code == 400
+    with app.app_context():
+        assert CommunityBorrowing.query.filter_by(submission_key=key).first() is None
+        unavailable_status = CommunityEquipmentStatus.query.filter_by(status_name='Borrowed').one()
+        actor = app_module.get_qr_scan_requester()
+        db.session.add(CommunityEquipmentStatusHistory(
+            equipment_id=equipment_id, status_id=unavailable_status.status_id,
+            changed_by=actor.user_id, remarks='Test item is no longer available.'))
+        db.session.commit()
+    fields['expected_return_date'] = (datetime.now().date() + timedelta(days=2)).isoformat()
+    unavailable = client.post(f'/mobile/equipment/{qr_value}', data=fields)
+    assert unavailable.status_code == 409
+    with app.app_context():
+        assert CommunityBorrowing.query.filter_by(submission_key=key).first() is None
+
+
+def test_qr_api_uses_scanned_equipment_instead_of_submitted_qr_value(client, make_equipment, app):
+    equipment_id, _, scanned_qr = make_equipment()
+    other_equipment_id, _, forged_qr = make_equipment()
+    scanned = client.get(f'/api/equipment/scan?qr={scanned_qr}')
+    assert scanned.status_code == 200
+    values = scanned.get_json()
+    response = client.post('/api/equipment/scan-submissions', json={
+        'csrf_token': values['csrf_token'],
+        'submission_key': values['submission_key'],
+        'qr': forged_qr,
+        'full_name': 'Riley Student',
+        'program': 'Engineering',
+        'year_level': '3rd year',
+        'purpose': 'Use in class',
+        'expected_return_date': (datetime.now().date() + timedelta(days=1)).isoformat(),
+    })
+    assert response.status_code == 201
+    with app.app_context():
+        borrowing = CommunityBorrowing.query.filter_by(submission_key=values['submission_key']).one()
+        assert borrowing.items[0].equipment_id == equipment_id
+        assert borrowing.items[0].equipment_id != other_equipment_id
 
 def test_get_label_does_not_write_to_database(client, staff, make_equipment, app):
     equipment_id, _, _ = make_equipment(with_code=False)

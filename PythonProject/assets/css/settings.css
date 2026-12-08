@@ -19,6 +19,7 @@
 .option-tile {
   position: relative;
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 12px;
   padding: 14px;
@@ -46,8 +47,8 @@
 .option-tile-row { padding: 12px 14px; }
 
 .option-copy { display: grid; gap: 2px; min-width: 0; }
-.option-copy strong { font-size: 15px; color: var(--tp-ink); }
-.option-copy small { font-size: 13px; color: var(--tp-muted); }
+.option-copy strong { font-size: var(--tp-fs-body, 15px); color: var(--tp-ink); overflow-wrap: anywhere; }
+.option-copy small { font-size: max(13px, var(--tp-fs-muted, 14px)); color: var(--tp-muted); overflow-wrap: anywhere; }
 
 .theme-swatch {
   position: relative;

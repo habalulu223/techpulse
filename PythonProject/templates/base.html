@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142b45">
+  <title>{% block document_title %}{{ page_title or dashboard_title or 'TechPulse' }} · TechPulse{% endblock %}</title>
+  {% if current_user.is_authenticated %}
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var prefs = {{ {"theme": current_user.theme or "light", "font": current_user.font_family or "inter", "size": current_user.font_size or "default"}|tojson }};
+      root.setAttribute("data-theme", prefs.theme);
+      root.setAttribute("data-font", prefs.font);
+      root.setAttribute("data-font-size", prefs.size);
+    }());
+    window.addEventListener('pageshow', function (event) { if (event.persisted) window.location.reload(); });
+  </script>
+  {% endif %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/role_dashboard.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='professional.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='system-wide-redesign.css') }}">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" referrerpolicy="no-referrer">
+  {% block head_extra %}{% endblock %}
+</head>
+<body class="app-shell">
+  {% include '_dashboard_nav.html' %}
+  <div class="app-shell-main">
+    {% set header_title = page_title or dashboard_title or 'Dashboard' %}
+    {% set header_subtitle = page_subtitle or 'Equipment and operations overview' %}
+    {% set header_role = dashboard_role or current_user.role|replace('_', ' ')|title %}
+    {% include '_app_header.html' %}
+    <main class="app-main-content">
+      {% with messages=get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+          <div class="flash-message flash-message--{{ category|default('info') }}" role="status">{{ message }}</div>
+        {% endfor %}
+      {% endwith %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+  {% block page_scripts %}{% endblock %}
+</body>
+</html>

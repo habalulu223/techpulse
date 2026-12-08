@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>System maintenance</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/system_management.css') }}">
+</head>
+<body class="maintenance-page">
+    <main class="maintenance-card">
+        <div class="eyebrow">TechPulse</div>
+        <h1>System maintenance</h1>
+        <p>{{ message or 'The system is temporarily unavailable while maintenance is being performed.' }}</p>
+        <a href="{{ url_for('login') }}">Administrator sign in</a>
+    </main>
+</body>
+</html>

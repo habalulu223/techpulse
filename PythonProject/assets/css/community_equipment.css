@@ -61,3 +61,47 @@ html[data-theme="dark"] .equipment-fields > div { background: #18273c; }
   .search-form button, .search-form .clear-search { flex: 1 1 auto; text-align: center; }
   .audit-table { min-width: 560px; }
 }
+
+/* Borrowing & Return is intentionally scoped so other community views retain
+   their existing panels, colors, and spacing. */
+.approvals-workspace { margin: 18px 0; overflow: hidden; padding: 0; border: 1px solid #e1e6ed; border-radius: 14px; background: #fff; color: #202a37; box-shadow: 0 5px 22px rgba(20, 35, 55, .08); }
+.approvals-flash { padding: 12px 20px; border-bottom: 1px solid #e7ebf0; background: #fff5f4; color: #7b1925; }
+.approvals-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid #e7ebf0; }
+.approvals-stats > div { display: grid; gap: 4px; padding: 16px 20px; border-right: 1px solid #e7ebf0; }
+.approvals-stats > div:last-child { border-right: 0; }
+.approvals-stats b { color: #a5102b; font-size: 1.45rem; }
+.approvals-stats span { color: #617080; font-size: .9rem; }
+.approvals-tools { display: grid; gap: 14px; padding: 16px 20px 0; border-bottom: 1px solid #e7ebf0; }
+.approvals-tools .search-form { margin: 0; }
+.approvals-tools .search-form input[type=search] { flex: 1 1 260px; min-width: 0; background: #fff; color: #202a37; border-color: #cbd4df; }
+.approvals-tools .search-form input::placeholder { color: #758294; }
+.approvals-tools .clear-search { color: #8f1028; }
+.approval-tabs { display: flex; gap: 22px; overflow-x: auto; margin: 0; }
+.approval-tabs [role=tab] { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; padding: 11px 2px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #536174; box-shadow: none; text-shadow: none; }
+.approval-tabs [role=tab][aria-selected=true] { border-bottom-color: #bd102d; color: #8e1028; }
+.approval-tabs [role=tab] span { min-width: 22px; padding: 1px 6px; border-radius: 99px; background: #f1f3f6; color: #4e5a68; font-size: .8rem; text-align: center; }
+.approval-pane { padding: 20px; }
+.approval-pane[hidden] { display: none; }
+.approval-pane h2 { color: #243143; }
+.approval-pane .return-queue-title { margin-top: 24px; padding-top: 20px; border-top: 1px solid #e7ebf0; }
+.approval-table-wrap { overflow-x: auto; border: 1px solid #e1e6ed; border-radius: 9px; }
+.approval-table { width: 100%; min-width: 720px; border-collapse: collapse; }
+.approval-table th, .approval-table td { padding: 11px 12px; border-bottom: 1px solid #e7ebf0; color: #283444; text-align: left; vertical-align: top; }
+.approval-table th { background: #f7f8fa; color: #536174; font-size: .8rem; font-weight: 700; }
+.approval-table tr:last-child td { border-bottom: 0; }
+.approval-table .late-return td { background: #fff8f6; }
+.approval-table .inline { min-width: 150px; }
+.approval-table .inline form { flex: 1 1 75px; margin: 0; }
+.approval-table button { min-height: 36px; padding: 7px 9px; }
+.approval-table select, .approval-table input { min-width: 110px; background: #fff; color: #202a37; border-color: #cbd4df; }
+.approval-table .checkin-form { margin: 6px 0 2px; }
+.approval-table .checkin-form .inline { min-width: 300px; }
+.approvals-workspace .empty-state { border-color: #d8dee7; color: #647184; }
+.approvals-workspace .empty-state strong { color: #263244; }
+@media (max-width: 680px) {
+  .approvals-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .approvals-stats > div:nth-child(2) { border-right: 0; }
+  .approvals-stats > div:nth-child(-n+2) { border-bottom: 1px solid #e7ebf0; }
+  .approvals-tools, .approval-pane { padding-right: 14px; padding-left: 14px; }
+  .approval-tabs { gap: 16px; }
+}

@@ -242,21 +242,30 @@ def create_profile_blueprint(db, user_model, get_recent_reports=None):
     @login_required
     def settings_page():
         if request.method == "POST":
-            theme = request.form.get("theme", "light")
-            font_family = request.form.get("font_family", "inter")
-            font_size = request.form.get("font_size", "default")
+            preferences = {
+                "theme": request.form.get("theme", "light"),
+                "font_family": request.form.get("font_family", "inter"),
+                "font_size": request.form.get("font_size", "default"),
+            }
+            allowed_values = {
+                "theme": ALLOWED_THEMES,
+                "font_family": ALLOWED_FONT_FAMILIES,
+                "font_size": ALLOWED_FONT_SIZES,
+            }
+            if any(preferences[key] not in allowed for key, allowed in allowed_values.items()):
+                flash("Choose a valid theme, font, and text size before saving.", "error")
+                return redirect(url_for("profile.settings_page"))
 
-            if theme not in ALLOWED_THEMES:
-                theme = "light"
-            if font_family not in ALLOWED_FONT_FAMILIES:
-                font_family = "inter"
-            if font_size not in ALLOWED_FONT_SIZES:
-                font_size = "default"
-
-            current_user.theme = theme
-            current_user.font_family = font_family
-            current_user.font_size = font_size
-            db.session.commit()
+            try:
+                current_user.theme = preferences["theme"]
+                current_user.font_family = preferences["font_family"]
+                current_user.font_size = preferences["font_size"]
+                db.session.commit()
+            except SQLAlchemyError:
+                db.session.rollback()
+                logger.exception("Unable to save appearance settings")
+                flash("Your appearance settings could not be saved. Please try again.", "error")
+                return redirect(url_for("profile.settings_page"))
             flash("Your appearance settings have been saved.", "success")
             return redirect(url_for("profile.settings_page"))
 

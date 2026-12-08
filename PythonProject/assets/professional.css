@@ -2,7 +2,8 @@
    Techpuls design system
    Light "Techpulse dashboard" layout: flat light surfaces, blue accent,
    and a fixed dark left sidebar (.dash-nav). This stylesheet is included
-   LAST in each page's <head> (via _dashboard_container_theme.html) and uses
+   after page CSS and before system-wide-redesign.css in each page's <head>
+   (via _dashboard_container_theme.html) and uses
    !important with body-scoped selectors so the older dark palettes stacked
    inside the page templates cannot override the dashboard chrome.
    ========================================================================== */
@@ -34,15 +35,15 @@
   --tp-radius: 8px;
   --tp-fs-root: 16px;
   --tp-fs-small: 12px;
-  --tp-fs-muted: 14px;
-  --tp-fs-body: 15px;
+  --tp-fs-muted: 13px;
+  --tp-fs-body: 14px;
   --tp-fs-btn: 14px;
   --tp-fs-nav: 14px;
   --tp-fs-h3: 16px;
   --tp-fs-h2: 18px;
   --tp-fs-h1: 26px;
   --tp-fs-stat: 28px;
-  --tp-fs-title: 22px;
+  --tp-fs-title: 18px;
 }
 
 /* ---- Base ---------------------------------------------------------------- */
@@ -677,13 +678,13 @@ body { font-family: var(--tp-font, Inter, ui-sans-serif, system-ui, sans-serif) 
 html[data-font="system"] { --tp-font: system-ui, -apple-system, "Segoe UI", sans-serif; }
 html[data-font="serif"] { --tp-font: Georgia, "Times New Roman", serif; }
 html[data-font="inter"] { --tp-font: Inter, ui-sans-serif, system-ui, sans-serif; }
-html[data-font-size="compact"] { --tp-fs-body: 14px; --tp-fs-muted: 14px; --tp-fs-small: 14px; --tp-fs-btn: 14px; }
-html[data-font-size="default"] { --tp-fs-body: 15px; --tp-fs-muted: 14px; --tp-fs-small: 14px; --tp-fs-btn: 14px; }
+html[data-font-size="compact"] { --tp-fs-body: 13px; --tp-fs-muted: 12px; --tp-fs-small: 11px; --tp-fs-btn: 13px; }
+html[data-font-size="default"] { --tp-fs-body: 15px; --tp-fs-muted: 14px; --tp-fs-small: 12px; --tp-fs-btn: 14px; }
 html[data-font-size="large"] { --tp-fs-body: 17px; --tp-fs-muted: 15px; --tp-fs-small: 14px; --tp-fs-btn: 15px; }
 body :is(small, .muted, .sub, .label, .tile-label, .helper, .fine-print, .subtle,
   .metric-label, .metric-sub, .panel-intro, .description, .subtitle, .info-row, .empty) {
   color: var(--tp-muted) !important;
-  font-size: max(14px, var(--tp-fs-muted)) !important;
+  font-size: max(13px, var(--tp-fs-muted)) !important;
 }
 body :is(td, th, .row, .card p, .panel p, .card li, .panel li, .card a, .panel a) { font-size: max(14px, 1em); }
 .card, .panel, .section, .metric, .analytics-card, .section-card {

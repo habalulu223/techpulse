@@ -70,9 +70,9 @@
           <h2>Saved PC overview</h2>
           <p class="muted">Live availability and agent status{% if selected_network %} for {{ selected_network.room }} ({{ selected_network.cidr }}){% endif %}</p>
         </div>
-        <strong>{{ pcs|length }} PCs</strong>
+        <strong id="pc-total">{{ pcs|length }} PCs</strong>
       </div>
-      {% set chart_total = pcs|length %}
+      {% set chart_total = pc_status_chart|sum(attribute='value') %}
       <div class="status-chart-grid">
         {% for metric in pc_status_chart %}
           <div>
@@ -164,19 +164,24 @@
     {% if selected_network %}
       <section class="pc-view-tools" aria-label="PC viewing controls">
         <nav class="pc-view-tabs" aria-label="PC views">
-          <a href="{{ url_for('dean_dashboard', network_id=selected_network.id, pc_q=pc_search) }}"{% if pc_view == 'overview' %} aria-current="page"{% endif %}>PCs</a>
-          <a href="{{ url_for('dean_dashboard', network_id=selected_network.id, pc_view='last_opened', pc_q=pc_search) }}"{% if pc_view == 'last_opened' %} aria-current="page"{% endif %}>Last opened</a>
+          <a href="{{ url_for('dean_dashboard', network_id=selected_network.id, pc_q=pc_search, status=status_filter) }}"{% if pc_view == 'overview' %} aria-current="page"{% endif %}>PCs</a>
+          <a href="{{ url_for('dean_dashboard', network_id=selected_network.id, pc_view='last_opened', pc_q=pc_search, status=status_filter) }}"{% if pc_view == 'last_opened' %} aria-current="page"{% endif %}>Last opened</a>
         </nav>
         <form class="pc-search" method="get" action="{{ url_for('dean_dashboard') }}">
           <input type="hidden" name="network_id" value="{{ selected_network.id }}">
           {% if pc_view == 'last_opened' %}<input type="hidden" name="pc_view" value="last_opened">{% endif %}
+          {% if status_filter != 'all' %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
           <input type="search" name="pc_q" value="{{ pc_search }}" placeholder="Search PC name, IP, or lab" aria-label="Search PCs">
           <button type="submit">Search</button>
-          {% if pc_search %}<a href="{{ url_for('dean_dashboard', network_id=selected_network.id, pc_view=pc_view) }}">Clear</a>{% endif %}
+          {% if pc_search %}<a href="{{ url_for('dean_dashboard', network_id=selected_network.id, pc_view=pc_view, status=status_filter) }}">Clear</a>{% endif %}
+          <label for="pc-status-filter">Status</label><select id="pc-status-filter" name="status"><option value="all"{% if status_filter == 'all' %} selected{% endif %}>All statuses</option>{% for value in status_values %}<option value="{{ value }}"{% if status_filter == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select>
         </form>
         {% if pc_view == 'last_opened' %}<p class="muted">Last opened shows the latest agent contact date and the lab mapped to this gateway.</p>{% endif %}
       </section>
     {% endif %}
+    <div id="pc-error-modal" class="pc-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pc-error-title">
+      <div class="pc-modal-card pc-error-card"><button type="button" class="pc-modal-close" data-close-errors aria-label="Close">&times;</button><h2 id="pc-error-title">Windows errors</h2><p id="pc-error-status" class="muted">Loading saved report?</p><div class="error-filter-row"><label>Level <select id="error-level-filter"><option value="">All levels</option><option>Critical</option><option>Error</option></select></label><label>Log <select id="error-log-filter"><option value="">All logs</option><option>System</option><option>Application</option></select></label><button type="button" id="refresh-errors">Refresh</button></div><div class="error-table-scroll"><table class="error-table"><thead><tr><th>Date/time</th><th>Level</th><th>Log</th><th>Source</th><th>Event ID</th><th>Message</th></tr></thead><tbody id="error-events"><tr><td colspan="6">No report has been collected yet.</td></tr></tbody></table></div></div>
+    </div>
     <div id="pc-inspection" class="pc-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pc-inspection-title">
       <div class="pc-modal-card">
         <button type="button" class="pc-modal-close" onclick="closePCInspection()" aria-label="Close">×</button>
@@ -189,23 +194,16 @@
     </div>
     <div class="grid">
       {% for pc in pcs %}
-        <div class="pc detected-pc" ondblclick="inspectDetectedPC(this)" data-ip="{{ pc.lan_ip or '' }}" data-name="{{ pc.name }}" data-room="{{ pc.room or '' }}" data-saved="true" title="Double-click to inspect this PC">
-          <b>{{ pc.name }}</b>
-          <p class="muted">
-            {{ pc.room or 'Room not mapped' }}<br>
-            {{ pc.lan_ip or 'No agent IP' }}<br>
-            Gateway: {{ selected_network.gateway_ip if selected_network else 'Not mapped' }}<br>
-            {% if pc_view == 'last_opened' %}Last opened: {{ pc.last_agent_seen_at.strftime('%Y-%m-%d %H:%M') if pc.last_agent_seen_at else 'never' }}{% else %}Last seen: {{ pc.last_agent_seen_at or 'never' }}{% endif %}
-          </p>
-          {% for command in ['lock', 'restart', 'shutdown', 'wake'] %}
-            <form method="post" action="{{ url_for('dean_pc_command') }}" style="display:inline">
-              <input type="hidden" name="pc_id" value="{{ pc.id }}">
-              <input type="hidden" name="command" value="{{ command }}">
-              <input type="hidden" name="network_id" value="{{ selected_network.id if selected_network else '' }}">
-              <input type="hidden" name="csrf_token" value="{{ network_csrf_token() }}">
-              <button>{{ command|title }}</button>
-            </form>
-          {% endfor %}
+        {% set pc_status = pc_statuses.get(pc.id, 'Not installed') %}
+        <div class="pc pc-card detected-pc" id="pc-{{ pc.id }}" data-pc-id="{{ pc.id }}" data-status="{{ pc_status }}" data-ip="{{ pc.lan_ip or '' }}" data-name="{{ pc.name }}" data-room="{{ pc.room or '' }}" data-saved="true">
+          <div class="pc-card-heading"><b>{{ pc.name }}</b><span class="pc-status" data-status-label>{{ pc_status }}</span></div>
+          <div class="pc-meta"><span>{{ pc.room or 'Room not mapped' }}</span><span>{{ pc.lan_ip or 'No agent IP' }}</span><span>Gateway: {{ selected_network.gateway_ip if selected_network else 'Not mapped' }}</span><span data-last-seen>Last seen: {{ pc.last_agent_seen_at.strftime('%Y-%m-%d %H:%M:%S') if pc.last_agent_seen_at else 'never' }}</span></div>
+          <div class="pc-controls">
+            {% for command in ['lock', 'restart', 'shutdown'] %}<form method="post" action="{{ url_for('dean_pc_command') }}"><input type="hidden" name="pc_id" value="{{ pc.id }}"><input type="hidden" name="command" value="{{ command }}"><input type="hidden" name="network_id" value="{{ selected_network.id if selected_network else '' }}"><input type="hidden" name="csrf_token" value="{{ network_csrf_token() }}"><button data-online-action{% if pc_status != 'Online' %} disabled title="Available when this PC is online"{% endif %}>{{ command|title }}</button></form>{% endfor %}
+            {% if pc.mac_address %}<form method="post" action="{{ url_for('dean_pc_command') }}"><input type="hidden" name="pc_id" value="{{ pc.id }}"><input type="hidden" name="command" value="wake"><input type="hidden" name="network_id" value="{{ selected_network.id if selected_network else '' }}"><input type="hidden" name="csrf_token" value="{{ network_csrf_token() }}"><button>Wake</button></form>{% endif %}
+            <button type="button" class="view-errors-button" data-errors-url="{{ url_for('dean_pc_errors', pc_id=pc.id) }}" data-errors-name="{{ pc.name }}">View errors</button>
+          </div>
+          <form class="mac-form" method="post" action="{{ url_for('dean_pc_save_mac', pc_id=pc.id) }}"><input type="hidden" name="network_id" value="{{ selected_network.id if selected_network else '' }}"><input type="hidden" name="csrf_token" value="{{ network_csrf_token() }}"><label>Wake MAC <input name="mac_address" value="{{ pc.mac_address or '' }}" placeholder="AA:BB:CC:DD:EE:FF" pattern="([0-9A-Fa-f]{2}:?){6}"></label><button>Save MAC</button></form>
         </div>
       {% else %}
         <div class="panel">
@@ -220,6 +218,30 @@
     </div>
   </main>
   <script>
+    const statusUrl = "{{ url_for('dean_pc_status', network_id=selected_network.id if selected_network else '') }}";
+    const errorsCsrf = "{{ network_csrf_token() }}";
+    let activeErrorsUrl = null;
+    let currentErrors = [];
+    const errorModal = document.getElementById('pc-error-modal');
+    function renderErrors() {
+      const level = document.getElementById('error-level-filter').value;
+      const log = document.getElementById('error-log-filter').value;
+      const rows = currentErrors.filter(event => (!level || event.level === level) && (!log || event.log === log));
+      document.getElementById('error-events').innerHTML = rows.length ? rows.map(event => `<tr><td>${escapeHtml(event.date_time || '')}</td><td>${escapeHtml(event.level || '')}</td><td>${escapeHtml(event.log || '')}</td><td>${escapeHtml(event.source || '')}</td><td>${escapeHtml(event.event_id || '')}</td><td>${escapeHtml(event.message || '')}</td></tr>`).join('') : `<tr><td colspan="6">${currentErrors.length ? 'No events match these filters.' : 'No error events were found in the last 7 days.'}</td></tr>`;
+    }
+    async function loadErrors() {
+      const status = document.getElementById('pc-error-status');
+      try { const response = await fetch(activeErrorsUrl); const data = await response.json(); if (!response.ok || !data.ok) throw new Error(data.error || 'Could not load error report.'); currentErrors = data.events || []; renderErrors(); status.dataset.updatedAt = data.updated_at || ''; status.textContent = data.updated_at ? `Last refreshed ${data.updated_at}${data.message ? ' ? ' + data.message : ''}` : (data.message || 'No saved report yet.'); }
+      catch (error) { status.textContent = error.message; document.getElementById('error-events').innerHTML = '<tr><td colspan="6">The saved report could not be loaded.</td></tr>'; }
+    }
+    document.querySelectorAll('.view-errors-button').forEach(button => button.addEventListener('click', () => { activeErrorsUrl = button.dataset.errorsUrl; document.getElementById('pc-error-title').textContent = `${button.dataset.errorsName} errors`; errorModal.hidden = false; loadErrors(); }));
+    document.querySelector('[data-close-errors]').addEventListener('click', () => errorModal.hidden = true);
+    document.getElementById('error-level-filter').addEventListener('change', renderErrors);
+    document.getElementById('error-log-filter').addEventListener('change', renderErrors);
+    document.getElementById('refresh-errors').addEventListener('click', async () => { const status = document.getElementById('pc-error-status'); const before = status.dataset.updatedAt || ''; status.textContent = 'Requesting a fresh Windows event report?'; try { const response = await fetch(activeErrorsUrl, {method:'POST',headers:{'X-CSRF-Token':errorsCsrf}}); const data = await response.json(); if (!response.ok || !data.ok) throw new Error(data.error || 'Refresh request failed.'); status.textContent = `${data.message} Waiting for the PC agent?`; let checks = 0; const poll = setInterval(async () => { checks++; await loadErrors(); const stamp = status.dataset.updatedAt || ''; if ((stamp && stamp !== before) || checks >= 15 || errorModal.hidden) clearInterval(poll); else status.textContent = 'Waiting for the PC agent to send its Windows event report?'; }, 4000); } catch (error) { status.textContent = error.message; } });
+    document.getElementById('pc-status-filter')?.addEventListener('change', event => event.target.form.submit());
+    async function refreshPcStatus() { try { const response = await fetch(statusUrl, {headers:{'Accept':'application/json'}}); const data = await response.json(); if (!response.ok || !data.ok) return; document.querySelectorAll('.pc-card').forEach(card => { const item = data.pcs[card.dataset.pcId]; if (!item) return; card.dataset.status = item.status; const selectedStatus = document.getElementById('pc-status-filter')?.value || 'all'; card.hidden = selectedStatus !== 'all' && selectedStatus !== item.status; card.querySelector('[data-status-label]').textContent = item.status; card.querySelector('[data-last-seen]').textContent = `Last seen: ${item.last_seen || 'never'}`; card.querySelectorAll('[data-online-action]').forEach(button => { button.disabled = !item.online; button.title = item.online ? '' : 'Available when this PC is online'; }); }); document.getElementById('pc-total').textContent = `${document.querySelectorAll('.pc-card:not([hidden])').length} PCs`; document.querySelectorAll('.status-chart-label').forEach(row => { const name = row.querySelector('span').textContent; const count = data.counts[name] || 0; row.querySelector('b').textContent = count; row.closest('.status-chart-grid > div').querySelector('.status-chart-track span').style.width = `${Object.values(data.counts).reduce((a,b) => a+b, 0) ? 100 * count / Object.values(data.counts).reduce((a,b) => a+b, 0) : 0}%`; }); } catch (_) {} }
+    refreshPcStatus(); setInterval(refreshPcStatus, 10000);
     const inspectionUrl = "{{ url_for('inspect_discovered_pc') }}";
     const saveUrl = "{{ url_for('save_discovered_pcs') }}";
     const inspectionToken = "{{ network_csrf_token() }}";

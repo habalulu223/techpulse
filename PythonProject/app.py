@@ -16,6 +16,8 @@ import os
 import re
 import ipaddress
 import secrets
+import hashlib
+import ssl
 import requests
 import shutil
 import subprocess
@@ -160,7 +162,7 @@ def track_execution_time(f):
         return result
     return decorated_function
 
-ALLOWED_LAN_COMMANDS = {"lock", "restart", "shutdown", "wake"}
+ALLOWED_LAN_COMMANDS = {"lock", "restart", "shutdown", "wake", "collect_errors"}
 APP_VERSION = os.getenv("PYPONDO_APP_VERSION", "1.0.0").strip() or "1.0.0"
 # Google sign-in (OAuth 2.0 authorization code flow). Both values come from the
 # Google Cloud Console credentials page; when they are missing the login page
@@ -172,7 +174,16 @@ GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth'
 GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token'
 GOOGLE_USERINFO_ENDPOINT = 'https://openidconnect.googleapis.com/v1/userinfo'
 google_oauth_enabled = bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
-DEFAULT_LAN_AGENT_TOKEN = "pypondo-lan-token-change-me"
+LAN_AGENT_CONFIG_PATH = os.path.join(basedir, 'lan_agent_config.json')
+def load_lan_agent_config():
+    try:
+        with open(LAN_AGENT_CONFIG_PATH, 'r', encoding='utf-8') as config_file:
+            value = json.load(config_file)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+LAN_AGENT_CONFIG = load_lan_agent_config()
 LAN_SCAN_CACHE = {}
 LAN_SCAN_LOCK = threading.Lock()
 LAN_SCAN_SLOTS = threading.BoundedSemaphore(2)
@@ -643,6 +654,8 @@ class PC(db.Model):
     ram_capacity = db.Column(db.String(80), nullable=True)
     error_logs = db.Column(db.Text, nullable=True)
     hardware_scanned_at = db.Column(db.DateTime, nullable=True)
+    agent_token_hash = db.Column(db.String(64), nullable=True, unique=True)
+    mac_address = db.Column(db.String(17), nullable=True, unique=True)
 
 
 class Session(db.Model):
@@ -893,6 +906,11 @@ class CommunityBorrowing(db.Model):
     actual_return_date = db.Column(db.DateTime)
     borrowing_status = db.Column(db.String(40), nullable=False, default='Borrowed', server_default='Borrowed')
     purpose = db.Column(db.Text)
+    student_name = db.Column(db.String(200))
+    student_program = db.Column(db.String(160))
+    student_year = db.Column(db.String(40))
+    submission_key = db.Column(db.String(64), unique=True)
+    review_reason = db.Column(db.Text)
     borrower = db.relationship('CommunityUser', foreign_keys=[borrower_id])
     approver = db.relationship('CommunityUser', foreign_keys=[approved_by])
 
@@ -957,6 +975,12 @@ class CommunityMaintenanceRequest(db.Model):
     requested_at = db.Column(db.DateTime, nullable=False, default=datetime.now, server_default=text('CURRENT_TIMESTAMP'))
     due_date = db.Column(db.Date)
     request_status = db.Column(db.String(40), nullable=False, default='Pending', server_default='Pending')
+    student_name = db.Column(db.String(200))
+    student_program = db.Column(db.String(160))
+    student_year = db.Column(db.String(40))
+    student_problem = db.Column(db.Text)
+    submission_key = db.Column(db.String(64), unique=True)
+    is_new = db.Column(db.Boolean, nullable=False, default=False, server_default=text('0'))
     equipment = db.relationship('CommunityEquipment')
     requester = db.relationship('CommunityUser')
     priority = db.relationship('CommunityMaintenancePriority')
@@ -1041,10 +1065,15 @@ def ensure_pc_lan_ip_column():
         ("ram_capacity", "VARCHAR(80)"),
         ("error_logs", "TEXT"),
         ("hardware_scanned_at", "DATETIME"),
+        ("agent_token_hash", "VARCHAR(64)"),
+        ("mac_address", "VARCHAR(17)"),
     ):
         if column not in cols:
             db.session.execute(text(f"ALTER TABLE pc ADD COLUMN {column} {definition}"))
             db.session.commit()
+    db.session.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_pc_agent_token_hash ON pc (agent_token_hash)'))
+    db.session.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_pc_mac_address ON pc (mac_address)'))
+    db.session.commit()
 
 
 def ensure_equipment_transaction_columns():
@@ -1151,6 +1180,26 @@ def current_staff_or_redirect():
     return True
 
 
+def can_view_student_maintenance(user):
+    return bool(user and (user.is_admin or user.role in {'it_technician', 'laboratory_custodian'}))
+
+
+@app.template_global()
+def new_student_maintenance_count():
+    return CommunityMaintenanceRequest.query.filter_by(is_new=True).count()
+
+
+@app.template_global()
+def pending_borrowing_count():
+    query = CommunityBorrowing.query.filter_by(borrowing_status='Pending')
+    if not current_user.is_admin:
+        query = query.filter(db.or_(
+            CommunityBorrowing.student_name.isnot(None),
+            ~CommunityBorrowing.items.any(
+                CommunityBorrowingItem.equipment.has(CommunityEquipment.owner_user_id.isnot(None)))))
+    return query.count()
+
+
 @app.template_global()
 def network_csrf_token():
     if '_network_csrf_token' not in session:
@@ -1160,7 +1209,10 @@ def network_csrf_token():
 
 def require_network_csrf():
     expected = session.get('_network_csrf_token', '')
-    submitted = request.form.get('csrf_token', '')
+    json_values = request.get_json(silent=True)
+    submitted = (request.form.get('csrf_token', '')
+        or request.headers.get('X-CSRF-Token', '')
+        or (json_values.get('csrf_token', '') if isinstance(json_values, dict) else ''))
     if not expected or not secrets.compare_digest(expected.encode(), submitted.encode()):
         abort(400, description='Invalid form token. Reload the page and try again.')
 
@@ -1438,6 +1490,26 @@ def ensure_community_user(account):
     return identity
 
 
+def get_qr_scan_requester():
+    """Return the inactive community identity required by maintenance request FKs."""
+    email = 'qr-scan-submissions@techpulse.local'
+    identity = CommunityUser.query.filter_by(email=email).first()
+    if identity:
+        return identity
+    role = CommunityRole.query.filter_by(role_name='student').first()
+    if role is None:
+        role = CommunityRole(role_name='student', description='Student')
+        db.session.add(role)
+        db.session.flush()
+    identity = CommunityUser(role_id=role.role_id, first_name='QR Scan',
+        last_name='Student submissions', email=email,
+        password_hash=generate_password_hash(secrets.token_urlsafe(48)),
+        account_status='Inactive')
+    db.session.add(identity)
+    db.session.flush()
+    return identity
+
+
 def profile_recent_reports(user):
     """Return recent issue reports and a dashboard link for the profile page."""
     identity = ensure_community_user(user)
@@ -1553,7 +1625,7 @@ def register_instructor_equipment(account, values):
     return item, None
 
 
-def review_borrowing_request(borrowing, decision, account):
+def review_borrowing_request(borrowing, decision, account, reason=None):
     """Approve or decline a pending borrowing request. Returns (outcome, message).
 
     Outcomes are 'approved', 'declined', 'invalid', 'forbidden' and 'unavailable' so the
@@ -1566,12 +1638,19 @@ def review_borrowing_request(borrowing, decision, account):
     has_instructor_owned_item = any(item.owner_user_id is not None for item in owned_equipment)
     is_owner_instructor = (account.role == 'instructor' and owned_equipment
                            and all(item.owner_user_id == identity.user_id for item in owned_equipment))
-    can_review = account.is_admin or (is_owner_instructor if has_instructor_owned_item else account.is_management)
+    if borrowing.student_name:
+        can_review = account.is_admin or account.is_management
+    else:
+        can_review = account.is_admin or (is_owner_instructor if has_instructor_owned_item else account.is_management)
     if not can_review:
         return 'forbidden', 'Only the instructor who owns these items can approve or decline this request.'
     if decision == 'decline':
+        reason = str(reason or '').strip()
+        if not reason or len(reason) > 1000:
+            return 'invalid', 'Enter a rejection reason (up to 1,000 characters).'
         borrowing.borrowing_status = 'Declined'
         borrowing.approved_by = identity.user_id
+        borrowing.review_reason = reason
         community_notify(borrowing.borrower_id, 'Borrow request declined',
             f'Borrowing #{borrowing.borrowing_id} was declined.', reference_type='borrowings',
             reference_id=borrowing.borrowing_id)
@@ -1579,13 +1658,44 @@ def review_borrowing_request(borrowing, decision, account):
             actor=account, new_value=community_borrowing_summary(borrowing))
         db.session.commit()
         return 'declined', 'Borrowing request declined.'
-    if not all(community_item_available(line.equipment) for line in borrowing.items):
-        return 'unavailable', 'One or more items are no longer available.'
+    # Take a SQLite write lock while checking the latest status history. This
+    # makes competing approvals serialize, so two custodians cannot loan the
+    # same item by approving simultaneously.
+    for line in borrowing.items:
+        claimed = db.session.execute(text('''
+            UPDATE equipment SET condition_status = condition_status
+             WHERE equipment_id = :equipment_id
+               AND (SELECT s.status_name
+                      FROM equipment_status_history h
+                      JOIN equipment_statuses s ON s.status_id = h.status_id
+                     WHERE h.equipment_id = :equipment_id
+                     ORDER BY h.changed_at DESC, h.status_history_id DESC
+                     LIMIT 1) = 'Available'
+        '''), {'equipment_id': line.equipment_id}, bind_arguments={'mapper': CommunityEquipment})
+        if claimed.rowcount != 1:
+            db.session.rollback()
+            return 'unavailable', 'One or more items are no longer available.'
     borrowing.borrowing_status = 'Borrowed'
     borrowing.approved_by = identity.user_id
     for line in borrowing.items:
         change_community_equipment_status(line.equipment, 'Borrowed', account,
             f'Borrowing #{borrowing.borrowing_id} approved')
+    approved_equipment_ids = [line.equipment_id for line in borrowing.items]
+    competing_requests = CommunityBorrowing.query.filter(
+        CommunityBorrowing.borrowing_id != borrowing.borrowing_id,
+        CommunityBorrowing.borrowing_status == 'Pending',
+        CommunityBorrowing.items.any(
+            CommunityBorrowingItem.equipment_id.in_(approved_equipment_ids)),
+    ).all()
+    for competing in competing_requests:
+        competing.borrowing_status = 'Declined'
+        competing.approved_by = identity.user_id
+        competing.review_reason = 'This equipment was approved for another pending request.'
+        community_notify(competing.borrower_id, 'Borrow request closed',
+            f'Borrowing #{competing.borrowing_id} was closed because the equipment was approved for another request.',
+            reference_type='borrowings', reference_id=competing.borrowing_id)
+        community_audit('Closed conflicting equipment borrowing', 'borrowings', competing.borrowing_id,
+            actor=account, new_value=community_borrowing_summary(competing))
     community_notify(borrowing.borrower_id, 'Borrow request approved',
         f'Borrowing #{borrowing.borrowing_id} is approved.', reference_type='borrowings',
         reference_id=borrowing.borrowing_id)
@@ -1626,6 +1736,73 @@ def create_borrow_request(account, equipment_id, values):
     return borrowing, None
 
 
+def create_public_qr_borrow_request(qr_value, values, submission_key):
+    """Create an account-free student borrowing request for a scanned QR item."""
+    qr_value = str(qr_value or '').strip()
+    full_name = str(values.get('full_name') or '').strip()
+    program = str(values.get('program') or '').strip()
+    year_level = str(values.get('year_level', values.get('year')) or '').strip()
+    purpose = str(values.get('purpose') or '').strip()
+    submission_key = str(submission_key or '').strip()
+    if not qr_value or len(qr_value) > 255:
+        return None, None, 'Scan a TechPulse equipment QR code first.', 400
+    if not full_name or len(full_name) > 200:
+        return None, None, 'Enter your full name (up to 200 characters).', 400
+    if not program or len(program) > 160:
+        return None, None, 'Enter your program (up to 160 characters).', 400
+    if not year_level or len(year_level) > 40:
+        return None, None, 'Enter your year level (up to 40 characters).', 400
+    if not purpose or len(purpose) > 4000:
+        return None, None, 'Enter a purpose (up to 4,000 characters).', 400
+    if not submission_key or len(submission_key) > 64:
+        return None, None, 'This form expired. Reload the scanned equipment page and try again.', 400
+
+    qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
+    if not qr or not qr.equipment:
+        return None, None, 'This equipment QR code is unknown or has been deactivated.', 404
+    existing = CommunityBorrowing.query.filter_by(submission_key=submission_key).first()
+    if existing:
+        if any(line.equipment_id == qr.equipment.equipment_id for line in existing.items):
+            return existing, None, None, 200
+        return None, None, 'This form token belongs to a different scanned item. Scan it again.', 400
+    raw_date = str(values.get('expected_return_date') or '').strip()
+    try:
+        expected = datetime.strptime(raw_date, '%Y-%m-%d')
+    except ValueError:
+        expected = None
+    if expected is None:
+        return None, None, 'Choose a valid expected return date.', 400
+    if expected.date() < datetime.now().date():
+        return None, None, 'The return date cannot be a day before today.', 400
+    if not community_item_available(qr.equipment):
+        return None, None, 'This equipment is not available for borrowing.', 409
+
+    requester = get_qr_scan_requester()
+    borrowing = CommunityBorrowing(
+        borrower_id=requester.user_id,
+        expected_return_date=expected,
+        borrowing_status='Pending',
+        purpose=purpose,
+        student_name=full_name,
+        student_program=program,
+        student_year=year_level,
+        submission_key=submission_key,
+    )
+    db.session.add(borrowing)
+    db.session.flush()
+    db.session.add(CommunityBorrowingItem(
+        borrowing_id=borrowing.borrowing_id, equipment_id=qr.equipment.equipment_id))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        existing = CommunityBorrowing.query.filter_by(submission_key=submission_key).first()
+        if existing:
+            return existing, None, None, 200
+        raise
+    return borrowing, qr, None, 201
+
+
 def initialize_database():
     """Initialize both the cafe database and the community ERD database."""
     db.create_all()
@@ -1640,6 +1817,32 @@ def initialize_database():
         if 'condition_status' not in equipment_columns:
             connection.exec_driver_sql("ALTER TABLE equipment ADD COLUMN condition_status VARCHAR(80) NOT NULL DEFAULT 'Good'")
         connection.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_equipment_owner_user_id ON equipment (owner_user_id)')
+        request_columns = {row[1] for row in connection.exec_driver_sql('PRAGMA table_info(maintenance_requests)').fetchall()}
+        request_additions = (
+            ('student_name', 'VARCHAR(200)'),
+            ('student_program', 'VARCHAR(160)'),
+            ('student_year', 'VARCHAR(40)'),
+            ('student_problem', 'TEXT'),
+            ('submission_key', 'VARCHAR(64)'),
+            ('is_new', 'BOOLEAN NOT NULL DEFAULT 0'),
+        )
+        for column, definition in request_additions:
+            if column not in request_columns:
+                connection.exec_driver_sql(f'ALTER TABLE maintenance_requests ADD COLUMN {column} {definition}')
+        connection.exec_driver_sql('CREATE UNIQUE INDEX IF NOT EXISTS uq_maintenance_submission_key ON maintenance_requests (submission_key)')
+        connection.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_maintenance_is_new ON maintenance_requests (is_new)')
+        borrowing_columns = {row[1] for row in connection.exec_driver_sql('PRAGMA table_info(borrowings)').fetchall()}
+        borrowing_additions = (
+            ('student_name', 'VARCHAR(200)'),
+            ('student_program', 'VARCHAR(160)'),
+            ('student_year', 'VARCHAR(40)'),
+            ('submission_key', 'VARCHAR(64)'),
+            ('review_reason', 'TEXT'),
+        )
+        for column, definition in borrowing_additions:
+            if column not in borrowing_columns:
+                connection.exec_driver_sql(f'ALTER TABLE borrowings ADD COLUMN {column} {definition}')
+        connection.exec_driver_sql('CREATE UNIQUE INDEX IF NOT EXISTS uq_borrowings_submission_key ON borrowings (submission_key)')
     ensure_pc_lan_ip_column()
     ensure_equipment_transaction_columns()
     ensure_user_role_columns()
@@ -2407,7 +2610,25 @@ def load_lan_targets():
 
 
 def get_lan_agent_token():
-    return os.getenv("LAN_AGENT_TOKEN", DEFAULT_LAN_AGENT_TOKEN).strip() or DEFAULT_LAN_AGENT_TOKEN
+    return str(LAN_AGENT_CONFIG.get('enrollment_key') or os.getenv('LAN_AGENT_ENROLLMENT_KEY', '')).strip()
+
+
+def agent_request_allowed():
+    if not request.is_secure:
+        return False
+    allowed_cidr = str(LAN_AGENT_CONFIG.get('allowed_subnet') or '').strip()
+    try:
+        return ipaddress.ip_address(request.remote_addr or '') in ipaddress.ip_network(allowed_cidr, strict=False)
+    except ValueError:
+        return False
+
+
+def authenticated_lan_pc():
+    token = request.headers.get('X-Agent-Token', '').strip()
+    if not token or not agent_request_allowed():
+        return None
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    return PC.query.filter_by(agent_token_hash=token_hash).first()
 
 
 def resolve_pc_targets(pc_name):
@@ -2439,26 +2660,21 @@ def resolve_pc_targets(pc_name):
 
 
 def request_pc_diagnostics(ip, port=None):
-    """Ask an installed LAN agent for read-only hardware and recent error data."""
+    """Return the last hardware snapshot saved by that PC's authenticated agent."""
     host = str(ip or '').strip()
     if not normalize_ipv4(host):
         return {'ok': False, 'error': 'invalid PC IP address'}
-    ports = [normalize_agent_port(port), normalize_agent_port(os.getenv('LAN_AGENT_DEFAULT_PORT', '5001')), 5001]
-    for candidate in ports:
-        if not candidate:
-            continue
-        try:
-            req = http_request.Request(
-                f'http://{host}:{candidate}/agent/diagnostics',
-                headers={'X-Agent-Token': get_lan_agent_token()}
-            )
-            with http_request.urlopen(req, timeout=4) as response:
-                payload = json.loads(response.read().decode('utf-8') or '{}')
-            if isinstance(payload, dict) and payload.get('ok', True):
-                return dict(payload, ok=True)
-        except Exception:
-            continue
-    return {'ok': False, 'error': 'The PC agent is offline or does not support deep inspection yet.'}
+    pc = PC.query.filter_by(lan_ip=host).first()
+    if not pc:
+        return {'ok': False, 'error': 'The device is not a registered agent PC.'}
+    try:
+        event_logs = json.loads(pc.error_logs or '[]')
+    except (TypeError, ValueError):
+        event_logs = []
+    return {'ok': bool(pc.hardware_scanned_at), 'stored': True,
+        'motherboard': pc.motherboard, 'ram_type': pc.ram_type,
+        'ram_capacity': pc.ram_capacity, 'error_logs': event_logs,
+        'error': 'No agent hardware snapshot has been received yet.' if not pc.hardware_scanned_at else None}
 
 
 def remote_windows_control_fallback(pc_name, command):
@@ -2515,10 +2731,7 @@ def get_agent_status_note(pc_name):
 
 
 def get_agent_online_window_seconds():
-    try:
-        return max(int(os.getenv("LAN_AGENT_ONLINE_WINDOW_SECONDS", "90")), 1)
-    except Exception:
-        return 90
+    return 45
 
 
 def is_pc_online(pc, now_dt=None, online_window_seconds=None):
@@ -2529,6 +2742,53 @@ def is_pc_online(pc, now_dt=None, online_window_seconds=None):
     if online_window_seconds is None:
         online_window_seconds = get_agent_online_window_seconds()
     return (now_dt - pc.last_agent_seen_at).total_seconds() <= online_window_seconds
+
+
+def ping_pc(ip_address):
+    if not normalize_ipv4(ip_address or ''):
+        return False
+    try:
+        result = subprocess.run(['ping', '-n', '1', '-w', '750', ip_address],
+            capture_output=True, timeout=1.5, **hidden_subprocess_kwargs())
+        return result.returncode == 0
+    except Exception:
+        return False
+
+
+def get_pc_lan_status(pc, now_dt=None):
+    if is_pc_online(pc, now_dt, 45):
+        return 'Online'
+    if pc.last_agent_seen_at:
+        return 'Offline'
+    return 'Reachable - agent not installed' if ping_pc(pc.lan_ip) else 'Not installed'
+
+
+def get_pc_statuses(pcs, now_dt=None):
+    now_dt = now_dt or datetime.now()
+    statuses = {pc.id: ('Online' if is_pc_online(pc, now_dt, 45) else
+                        ('Offline' if pc.last_agent_seen_at else 'Not installed')) for pc in pcs}
+    ping_targets = [pc for pc in pcs if statuses[pc.id] == 'Not installed' and pc.lan_ip]
+    if ping_targets:
+        with ThreadPoolExecutor(max_workers=min(32, len(ping_targets))) as pool:
+            results = list(pool.map(lambda pc: ping_pc(pc.lan_ip), ping_targets))
+        for pc, reachable in zip(ping_targets, results):
+            if reachable:
+                statuses[pc.id] = 'Reachable - agent not installed'
+    return statuses
+
+
+def send_wake_packet(mac_address, target_ip=None):
+    mac = re.sub(r'[^0-9A-Fa-f]', '', str(mac_address or ''))
+    if not re.fullmatch(r'[0-9A-Fa-f]{12}', mac):
+        return False
+    packet = bytes.fromhex('FF' * 6 + mac * 16)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as wake_socket:
+            wake_socket.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            wake_socket.sendto(packet, ('255.255.255.255', 9))
+        return True
+    except OSError:
+        return False
 
 
 def mark_pc_agent_seen(pc, seen_at=None):
@@ -2638,57 +2898,9 @@ def pick_next_lan_command_for_names(candidate_names):
 
 
 def send_lan_command(pc_name, command, payload=None):
-    targets = resolve_pc_targets(pc_name)
-    status_note = get_agent_status_note(pc_name)
-    if not targets:
-        queued, created = enqueue_lan_command(pc_name, command, payload, note="no direct target")
-        if created:
-            return True, f"No direct LAN target; queued command #{queued.id} for client pull ({status_note})"
-        return True, f"Existing pending command #{queued.id} retained ({status_note})"
-
-    shared_token = get_lan_agent_token()
-
-    body = json.dumps({
-        "command": command,
-        "payload": payload if isinstance(payload, dict) else {}
-    }).encode("utf-8")
-
-    errors = []
-    for target in targets:
-        req = http_request.Request(
-            f"{target}/agent/command",
-            data=body,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "X-Agent-Token": shared_token
-            }
-        )
-
-        try:
-            with http_request.urlopen(req, timeout=6) as response:
-                response_text = response.read().decode("utf-8")
-                response_data = json.loads(response_text) if response_text else {}
-                ok = bool(response_data.get("ok", True))
-                message = response_data.get("message", "Command sent")
-                if ok:
-                    return True, message
-                errors.append(f"{target}: {message}")
-        except http_error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="ignore")
-            errors.append(f"{target}: HTTP {exc.code} {detail}")
-        except Exception as exc:
-            errors.append(f"{target}: {exc}")
-
-    fallback_ok, fallback_message = remote_windows_control_fallback(pc_name, command)
-    if fallback_ok:
-        return True, fallback_message
-
-    queued, created = enqueue_lan_command(pc_name, command, payload, note="direct+fallback failed")
-    details = " | ".join(errors[:3]) if errors else "no connection details"
-    if created:
-        return True, f"Queued command #{queued.id} for client pickup (direct path unavailable, {status_note}). Details: {details}. {fallback_message}"
-    return True, f"Command already pending as #{queued.id} ({status_note}). Direct details: {details}. {fallback_message}"
+    queued, created = enqueue_lan_command(pc_name, command, payload, note='agent pull')
+    return True, (f'Queued command #{queued.id} for the LAN agent' if created
+                  else f'Existing pending command #{queued.id} retained')
 
 
 def get_client_ip_from_request():
@@ -2777,7 +2989,27 @@ def get_primary_local_ipv4():
     return local_ipv4[0] if local_ipv4 else None
 
 
-def local_qr_data_url(value, *, box_size=8, border=4):
+QR_QUIET_ZONE_MODULES = 4
+QR_FOREGROUND = '#000000'
+QR_BACKGROUND = '#ffffff'
+
+
+def build_qr_code(value, *, box_size=10, error_correction=None,
+                  border=QR_QUIET_ZONE_MODULES):
+    """Build every TechPulse QR matrix with the required four-module margin."""
+    import qrcode
+
+    qr = qrcode.QRCode(
+        box_size=box_size,
+        border=max(QR_QUIET_ZONE_MODULES, int(border)),
+        error_correction=error_correction,
+    )
+    qr.add_data(value)
+    qr.make(fit=True)
+    return qr
+
+
+def local_qr_data_url(value, *, box_size=8, border=QR_QUIET_ZONE_MODULES):
     """Render a QR code locally as a data URI.
 
     Never delegate this to an outside service: the payloads here embed the
@@ -2788,11 +3020,12 @@ def local_qr_data_url(value, *, box_size=8, border=4):
         from qrcode.constants import ERROR_CORRECT_M
     except ImportError:
         return ''
-    qr = qrcode.QRCode(box_size=box_size, border=border, error_correction=ERROR_CORRECT_M)
-    qr.add_data(value)
-    qr.make(fit=True)
+    # Keep the legacy optional border argument, but never allow less than the
+    # four modules needed for reliable scanning.
+    qr = build_qr_code(value, box_size=box_size, error_correction=ERROR_CORRECT_M,
+                       border=border)
     buffer = io.BytesIO()
-    qr.make_image(fill_color='black', back_color='white').save(buffer, format='PNG')
+    qr.make_image(fill_color=QR_FOREGROUND, back_color=QR_BACKGROUND).save(buffer, format='PNG')
     return 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode('ascii')
 
 
@@ -3533,21 +3766,28 @@ def api_equipment_scan():
 
     item = qr.equipment
     details = serialize_mobile_equipment(item)
+    if (session.get('student_scan_qr_value') != qr.qr_value
+            or not session.get('student_scan_submission_key')):
+        session['student_scan_submission_key'] = secrets.token_urlsafe(32)
+        session['student_scan_qr_value'] = qr.qr_value
     return jsonify({"ok": True, "equipment": {
         "equipment_id": item.equipment_id,
         "equipment_code": item.equipment_code,
         "equipment_name": item.equipment_name,
         "category": details.get("category"),
         "status": details.get("status"),
-    }}), 200
+    }, "csrf_token": network_csrf_token(),
+        "submission_key": session['student_scan_submission_key']}), 200
 
 
-def save_public_equipment_scan(qr_value, full_name, program, year_level):
-    """Validate and save a scan submitted from the mobile app or QR landing page."""
+def save_public_equipment_scan(qr_value, full_name, program, year_level, problem, submission_key):
+    """Save a public QR scan and its linked maintenance request atomically."""
     qr_value = str(qr_value or '').strip()
     full_name = str(full_name or '').strip()
     program = str(program or '').strip()
     year_level = str(year_level or '').strip()
+    problem = str(problem or '').strip()
+    submission_key = str(submission_key or '').strip()
 
     if not qr_value or len(qr_value) > 255:
         return None, None, 'Scan a Techpuls equipment QR code first.', 400
@@ -3557,6 +3797,14 @@ def save_public_equipment_scan(qr_value, full_name, program, year_level):
         return None, None, 'Enter your program (up to 160 characters).', 400
     if not year_level or len(year_level) > 40:
         return None, None, 'Enter your year level (up to 40 characters).', 400
+    if not problem or len(problem) > 4000:
+        return None, None, 'Describe the problem (up to 4,000 characters).', 400
+    if not submission_key or len(submission_key) > 64:
+        return None, None, 'This form expired. Reload the scanned equipment page and try again.', 400
+
+    existing_request = CommunityMaintenanceRequest.query.filter_by(submission_key=submission_key).first()
+    if existing_request:
+        return existing_request, None, None, 200
 
     qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
     if not qr or not qr.equipment:
@@ -3568,27 +3816,66 @@ def save_public_equipment_scan(qr_value, full_name, program, year_level):
         program=program,
         year_level=year_level,
     )
+    priority = CommunityMaintenancePriority.query.order_by(
+        CommunityMaintenancePriority.severity_level.desc()).first()
+    if priority is None:
+        return None, None, 'Maintenance is not configured yet. Please contact staff.', 503
+    requester = get_qr_scan_requester()
+    maintenance_request = CommunityMaintenanceRequest(
+        equipment_id=qr.equipment.equipment_id,
+        requested_by=requester.user_id,
+        priority_id=priority.priority_id,
+        request_description=problem,
+        requested_at=datetime.now(),
+        request_status='Pending',
+        student_name=full_name,
+        student_program=program,
+        student_year=year_level,
+        student_problem=problem,
+        submission_key=submission_key,
+        is_new=True,
+    )
     db.session.add(submission)
-    db.session.commit()
-    return submission, qr, None, 201
+    db.session.add(maintenance_request)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        existing_request = CommunityMaintenanceRequest.query.filter_by(submission_key=submission_key).first()
+        if existing_request:
+            return existing_request, None, None, 200
+        raise
+    return maintenance_request, qr, None, 201
 
 
 @app.route('/api/equipment/scan-submissions', methods=['POST'])
 def api_equipment_scan_submission():
-    """Save the student's account-free equipment scan details to the system."""
+    """Create an account-free pending borrowing request from a student QR scan."""
+    require_network_csrf()
     values = request.get_json(silent=True)
     if not isinstance(values, dict):
         values = request.form
-    submission, _qr, error_message, status_code = save_public_equipment_scan(
-        values.get('qr'), values.get('full_name'), values.get('program'),
-        values.get('year_level', values.get('year')))
+    submission_key = str(values.get('submission_key') or '').strip()
+    prior_request = CommunityBorrowing.query.filter_by(submission_key=submission_key).first() if submission_key else None
+    expected_key = str(session.get('student_scan_submission_key') or '')
+    if not prior_request and (not expected_key or not secrets.compare_digest(expected_key, submission_key)):
+        return jsonify({"ok": False, "error": "This form expired. Scan the equipment again and try again."}), 400
+    scanned_qr_value = str(session.get('student_scan_qr_value') or '')
+    if not scanned_qr_value:
+        return jsonify({"ok": False, "error": "Scan the equipment again before submitting."}), 400
+    borrowing, _qr, error_message, status_code = create_public_qr_borrow_request(
+        scanned_qr_value, values, values.get('submission_key'))
     if error_message:
         return jsonify({"ok": False, "error": error_message}), status_code
+    session['student_scan_submitted_borrowing_id'] = borrowing.borrowing_id
+    session['student_scan_submission_key'] = secrets.token_urlsafe(32)
     return jsonify({
         "ok": True,
-        "submission_id": submission.submission_id,
-        "message": "Your equipment scan details were saved to the system.",
-    }), 201
+        "borrowing_id": borrowing.borrowing_id,
+        "reference": f'BR-{borrowing.borrowing_id:06d}',
+        "status": borrowing.borrowing_status,
+        "message": "Waiting for custodian approval.",
+    }), status_code
 
 
 @app.route('/mobile/equipment/<qr_value>', methods=['GET', 'POST'])
@@ -3597,25 +3884,52 @@ def mobile_equipment_link(qr_value):
     qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
     if not qr or not qr.equipment:
         return render_template('mobile_equipment_scan.html', equipment=None,
-            error_message='This equipment QR code is unknown or has been deactivated.'), 404
+            error_message='This equipment QR code is unknown or has been deactivated.',
+            today=datetime.now().date()), 404
 
     form_values = {
         'full_name': str(request.form.get('full_name', '')).strip(),
         'program': str(request.form.get('program', '')).strip(),
         'year_level': str(request.form.get('year_level', '')).strip(),
+        'purpose': str(request.form.get('purpose', '')).strip(),
+        'expected_return_date': str(request.form.get('expected_return_date', '')).strip(),
     }
+    if (session.get('student_scan_qr_value') != qr.qr_value
+            or not session.get('student_scan_submission_key')):
+        session['student_scan_submission_key'] = secrets.token_urlsafe(32)
+        session['student_scan_qr_value'] = qr.qr_value
     if request.method == 'POST':
-        _submission, saved_qr, error_message, status_code = save_public_equipment_scan(
-            qr.qr_value, form_values['full_name'], form_values['program'], form_values['year_level'])
+        require_network_csrf()
+        submission_key = str(request.form.get('submission_key', '')).strip()
+        prior_request = CommunityBorrowing.query.filter_by(submission_key=submission_key).first() if submission_key else None
+        expected_key = str(session.get('student_scan_submission_key') or '')
+        if not prior_request and (not expected_key or not secrets.compare_digest(expected_key, submission_key)):
+            borrowing = None
+            error_message = 'This form expired. Reload the scanned equipment page and try again.'
+            status_code = 400
+        else:
+            borrowing, _saved_qr, error_message, status_code = create_public_qr_borrow_request(
+                qr.qr_value, form_values, submission_key)
         if error_message:
             return render_template('mobile_equipment_scan.html', equipment=qr.equipment,
                 equipment_details=serialize_mobile_equipment(qr.equipment), qr_value=qr.qr_value,
-                form_values=form_values, error_message=error_message), status_code
-        return redirect(url_for('mobile_equipment_link', qr_value=saved_qr.qr_value, saved='1'), code=303)
+                form_values=form_values, error_message=error_message,
+                csrf_token=network_csrf_token(), submission_key=session['student_scan_submission_key'],
+                today=datetime.now().date()), status_code
+        session['student_scan_submitted_borrowing_id'] = borrowing.borrowing_id
+        session['student_scan_submission_key'] = secrets.token_urlsafe(32)
+        return redirect(url_for('mobile_equipment_link', qr_value=qr.qr_value,
+            submitted=borrowing.borrowing_id), code=303)
 
     return render_template('mobile_equipment_scan.html', equipment=qr.equipment,
         equipment_details=serialize_mobile_equipment(qr.equipment), qr_value=qr.qr_value,
-        form_values=form_values, saved=request.args.get('saved') == '1')
+        form_values=form_values,
+        csrf_token=network_csrf_token(),
+        today=datetime.now().date(),
+        submission_key=session['student_scan_submission_key'],
+        saved_reference=(f"BR-{int(request.args.get('submitted')):06d}"
+            if str(request.args.get('submitted', '')).isdigit()
+            and int(request.args.get('submitted')) == session.get('student_scan_submitted_borrowing_id') else None))
 
 
 def serialize_mobile_borrowing(borrowing):
@@ -3710,7 +4024,7 @@ def api_mobile_equipment_review(borrowing_id):
         return error
     borrowing = db.session.get(CommunityBorrowing, borrowing_id)
     decision = str(get_request_value('decision') or '').strip().lower()
-    outcome, message = review_borrowing_request(borrowing, decision, user)
+    outcome, message = review_borrowing_request(borrowing, decision, user, get_request_value('reason'))
     succeeded = outcome in {'approved', 'declined'}
     status_code = 200 if succeeded else {'invalid': 400, 'forbidden': 403}.get(outcome, 409)
     return jsonify({"ok": succeeded, "outcome": outcome, "message": message}), status_code
@@ -4371,6 +4685,10 @@ def equipment_dashboard():
     dashboard_view = request.args.get('view', 'inventory')
     if dashboard_view not in allowed_views:
         dashboard_view = 'inventory'
+    can_view_student_details = can_view_student_maintenance(current_user._get_current_object())
+    if dashboard_view == 'maintenance' and not can_view_student_details:
+        flash('Only maintenance staff, IT technicians, and administrators can view student maintenance reports.', 'error')
+        return redirect(url_for('equipment_dashboard', view='inventory'))
     identity = ensure_community_user(current_user._get_current_object())
     page_number = request.args.get('page', 1, type=int)
     equipment_page = None
@@ -4401,13 +4719,16 @@ def equipment_dashboard():
         return query.join(CommunityUser, CommunityUser.user_id == CommunityBorrowing.borrower_id).filter(db.or_(
             CommunityUser.first_name.ilike(term),
             CommunityUser.last_name.ilike(term),
-            (CommunityUser.first_name + ' ' + CommunityUser.last_name).ilike(term)))
+            (CommunityUser.first_name + ' ' + CommunityUser.last_name).ilike(term),
+            CommunityBorrowing.student_name.ilike(term)))
 
     if dashboard_view == 'approvals':
         pending_query = CommunityBorrowing.query.filter_by(borrowing_status='Pending')
         if not current_user.is_admin:
-            pending_query = pending_query.filter(~CommunityBorrowing.items.any(
-                CommunityBorrowingItem.equipment.has(CommunityEquipment.owner_user_id.isnot(None))))
+            pending_query = pending_query.filter(db.or_(
+                CommunityBorrowing.student_name.isnot(None),
+                ~CommunityBorrowing.items.any(
+                    CommunityBorrowingItem.equipment.has(CommunityEquipment.owner_user_id.isnot(None)))))
         pending_borrowings = by_borrower_name(pending_query).order_by(
             CommunityBorrowing.borrow_date.desc()).limit(200).all()
         active_borrowings = by_borrower_name(CommunityBorrowing.query.filter(
@@ -4420,22 +4741,47 @@ def equipment_dashboard():
             CommunityBorrowingItem.borrowing_item_id == CommunityReturnInspection.borrowing_item_id
         ).join(CommunityBorrowing,
                CommunityBorrowing.borrowing_id == CommunityBorrowingItem.borrowing_id)
+        if borrower_search:
+            matching_borrowers = CommunityUser.query.filter(db.or_(
+                CommunityUser.first_name.ilike(f'%{borrower_search}%'),
+                CommunityUser.last_name.ilike(f'%{borrower_search}%'),
+                (CommunityUser.first_name + ' ' + CommunityUser.last_name).ilike(f'%{borrower_search}%')
+            )).with_entities(CommunityUser.user_id)
+            inspection_query = inspection_query.filter(CommunityBorrowing.borrower_id.in_(matching_borrowers))
         return_inspections = inspection_query.order_by(
             CommunityReturnInspection.inspection_date.desc()).limit(200).all()
 
+    maintenance_total = CommunityMaintenanceRequest.query.count() if dashboard_view == 'approvals' else 0
     requests = []
     schedules = []
     maintenance_records = []
     if dashboard_view == 'maintenance':
-        requests = CommunityMaintenanceRequest.query.order_by(CommunityMaintenanceRequest.requested_at.desc()).limit(100).all()
+        maintenance_query = CommunityMaintenanceRequest.query
+        if borrower_search:
+            term = f'%{borrower_search}%'
+            maintenance_query = maintenance_query.join(
+                CommunityEquipment, CommunityEquipment.equipment_id == CommunityMaintenanceRequest.equipment_id
+            ).filter(db.or_(
+                CommunityMaintenanceRequest.student_name.ilike(term),
+                CommunityEquipment.equipment_code.ilike(term),
+                CommunityEquipment.equipment_name.ilike(term),
+                CommunityEquipment.serial_number.ilike(term),
+            ))
+        requests = maintenance_query.order_by(
+            CommunityMaintenanceRequest.is_new.desc(),
+            CommunityMaintenanceRequest.requested_at.desc(),
+            CommunityMaintenanceRequest.request_id.desc()).limit(300).all()
         schedules = CommunityMaintenanceSchedule.query.filter_by(schedule_status='Scheduled').order_by(
             CommunityMaintenanceSchedule.schedule_date).limit(100).all()
         maintenance_records = CommunityMaintenanceRecord.query.order_by(
             CommunityMaintenanceRecord.maintenance_date.desc()).limit(40).all()
     elif dashboard_view == 'catalogs':
-        requests = CommunityMaintenanceRequest.query.filter(
+        catalog_request_query = CommunityMaintenanceRequest.query.filter(
             CommunityMaintenanceRequest.request_status.in_(['Pending', 'In Progress'])
-        ).order_by(CommunityMaintenanceRequest.due_date.asc(),
+        )
+        if not can_view_student_details:
+            catalog_request_query = catalog_request_query.filter(CommunityMaintenanceRequest.student_name.is_(None))
+        requests = catalog_request_query.order_by(CommunityMaintenanceRequest.due_date.asc(),
                    CommunityMaintenanceRequest.requested_at.desc()).limit(300).all()
 
     issues = CommunityIssue.query.order_by(CommunityIssue.reported_at.desc()).limit(100).all() if dashboard_view == 'reports' else []
@@ -4449,8 +4795,11 @@ def equipment_dashboard():
     community_users = CommunityUser.query.order_by(CommunityUser.first_name, CommunityUser.last_name).all() if dashboard_view == 'users' else []
     history = CommunityEquipmentStatusHistory.query.order_by(
         CommunityEquipmentStatusHistory.changed_at.desc()).limit(50).all() if dashboard_view == 'reports' else []
-    scan_submissions = CommunityEquipmentScanSubmission.query.order_by(
-        CommunityEquipmentScanSubmission.submitted_at.desc()).limit(200).all() if dashboard_view == 'reports' else []
+    scan_submissions = (
+        CommunityEquipmentScanSubmission.query.order_by(
+            CommunityEquipmentScanSubmission.submitted_at.desc()).limit(200).all()
+        if dashboard_view == 'reports' and can_view_student_details else []
+    )
     return render_template('community_equipment.html', equipment=equipment,
         categories=categories, laboratories=laboratories, statuses=statuses, conditions=conditions, priorities=priorities,
         pending_borrowings=pending_borrowings, active_borrowings=active_borrowings,
@@ -4462,7 +4811,9 @@ def equipment_dashboard():
         equipment_status=equipment_status, is_manager=True, role=current_user.role,
         dashboard_view=dashboard_view, dashboard_tabs=dashboard_tabs,
         borrower_search=borrower_search, now=datetime.now(),
-        equipment_total=equipment_total, equipment_page=equipment_page)
+        equipment_total=equipment_total, equipment_page=equipment_page,
+        maintenance_total=maintenance_total,
+        can_view_student_details=can_view_student_details)
 
 
 @app.route('/dashboard')
@@ -4490,8 +4841,8 @@ def role_dashboard():
 
     role_titles = {
         'administrator': 'Administrator dashboard', 'dean': 'Asset Head dashboard',
-        'it_technician': 'IT technician dashboard',
-        'laboratory_custodian': 'Laboratory custodian dashboard',
+        'it_technician': 'IT Technician dashboard',
+        'laboratory_custodian': 'Laboratory Custodian dashboard',
         'instructor': 'Instructor dashboard', 'student': 'Student dashboard'
     }
     if current_user.is_management:
@@ -4499,10 +4850,11 @@ def role_dashboard():
             {'title': 'Borrow approvals', 'description': f'{pending_count} requests waiting for review.', 'url': url_for('equipment_dashboard', view='approvals'), 'action': 'Review requests'},
             {'title': 'Equipment and inventory', 'description': f'{equipment_count} registered items · {available_count} available.', 'url': url_for('equipment_dashboard', view='inventory'), 'action': 'Open inventory'},
             {'title': 'Issue reports', 'description': f'{issue_count} reports in the queue.', 'url': url_for('equipment_dashboard', view='reports'), 'action': 'Review reports'},
-            {'title': 'Maintenance', 'description': f'{attention_count} items need attention.', 'url': url_for('equipment_dashboard', view='maintenance'), 'action': 'Open maintenance'},
             {'title': 'Catalogs and settings', 'description': 'Manage equipment categories, locations, and status options.', 'url': url_for('equipment_dashboard', view='catalogs'), 'action': 'Open catalogs'},
             {'title': 'Equipment report', 'description': 'Download the current inventory summary.', 'url': url_for('download_equipment_report'), 'action': 'Download CSV'}
         ]
+        if can_view_student_maintenance(current_user._get_current_object()):
+            cards.insert(3, {'title': 'Maintenance', 'description': 'Review student equipment problems and maintenance requests.', 'url': url_for('equipment_dashboard', view='maintenance'), 'action': 'Open maintenance'})
         if current_user.is_admin:
             cards.append({'title': 'User access', 'description': 'Review staff and student roles and account status.', 'url': url_for('equipment_dashboard', view='users'), 'action': 'Manage access'})
         if current_user.is_dean or current_user.is_admin:
@@ -4529,6 +4881,137 @@ def role_dashboard():
             {'title': 'My issue reports', 'description': f'{issue_count} reports submitted by you.', 'url': url_for('borrower_dashboard', view='reports'), 'action': 'View reports'}
         ]
 
+    now = datetime.now()
+    active_borrowing_statuses = ('Borrowed', 'Return Requested', 'Overdue')
+    borrowed_items_query = CommunityBorrowingItem.query.join(
+        CommunityBorrowing, CommunityBorrowing.borrowing_id == CommunityBorrowingItem.borrowing_id
+    ).filter(CommunityBorrowing.borrowing_status.in_(active_borrowing_statuses))
+    overdue_items_query = CommunityBorrowingItem.query.join(
+        CommunityBorrowing, CommunityBorrowing.borrowing_id == CommunityBorrowingItem.borrowing_id
+    ).filter(
+        CommunityBorrowing.borrowing_status.in_(active_borrowing_statuses),
+        CommunityBorrowing.expected_return_date < now,
+    )
+    if not current_user.can_manage_equipment:
+        borrowed_items_query = borrowed_items_query.filter(CommunityBorrowing.borrower_id == identity.user_id)
+        overdue_items_query = overdue_items_query.filter(CommunityBorrowing.borrower_id == identity.user_id)
+    dashboard_borrowed_count = borrowed_items_query.count()
+    dashboard_overdue_count = overdue_items_query.count()
+
+    if current_user.is_management:
+        dashboard_pending_count = pending_count
+        pending_attention_url = url_for('equipment_dashboard', view='approvals')
+        pending_attention_label = 'Review borrowing approvals'
+    elif role == 'instructor':
+        dashboard_pending_count = CommunityBorrowing.query.join(CommunityBorrowingItem).join(
+            CommunityEquipment, CommunityEquipment.equipment_id == CommunityBorrowingItem.equipment_id
+        ).filter(
+            CommunityEquipment.owner_user_id == identity.user_id,
+            CommunityBorrowing.borrowing_status == 'Pending',
+        ).distinct().count()
+        pending_attention_url = url_for('borrower_dashboard', view='instructor_requests')
+        pending_attention_label = 'Review requests for your items'
+    else:
+        dashboard_pending_count = 0
+        pending_attention_url = None
+        pending_attention_label = None
+
+    can_view_student_details = can_view_student_maintenance(current_user._get_current_object())
+    open_maintenance_count = None
+    new_maintenance_count = None
+    if can_view_student_details:
+        open_maintenance_count = CommunityMaintenanceRequest.query.filter(
+            CommunityMaintenanceRequest.request_status.in_(['Pending', 'In Progress'])
+        ).count()
+        new_maintenance_count = CommunityMaintenanceRequest.query.filter_by(is_new=True).count()
+
+    can_view_pc_status = bool(current_user.is_admin or current_user.is_dean)
+    pcs_online_count = None
+    if can_view_pc_status:
+        pcs_online_count = sum(is_pc_online(pc, now) for pc in PC.query.all())
+
+    summary_metrics = [
+        {'label': 'Total equipment', 'value': equipment_count, 'note': 'Registered equipment', 'icon': 'fa-boxes-stacked'},
+        {'label': 'Available', 'value': available_count, 'note': 'Current equipment status', 'icon': 'fa-circle-check', 'tone': 'success'},
+        {'label': 'Borrowed', 'value': dashboard_borrowed_count, 'note': 'Active loans' if current_user.can_manage_equipment else 'Your active loans', 'icon': 'fa-right-left', 'tone': 'teal'},
+        {'label': 'Overdue', 'value': dashboard_overdue_count, 'note': 'Past the expected return date', 'icon': 'fa-clock', 'tone': 'danger'},
+    ]
+    if open_maintenance_count is not None:
+        summary_metrics.append({'label': 'Open maintenance', 'value': open_maintenance_count, 'note': 'Pending or in progress', 'icon': 'fa-screwdriver-wrench', 'tone': 'warning', 'url': url_for('equipment_dashboard', view='maintenance')})
+    if pcs_online_count is not None:
+        summary_metrics.append({'label': 'PCs online', 'value': pcs_online_count, 'note': 'Agent seen in the last 45 seconds', 'icon': 'fa-desktop', 'tone': 'success', 'url': url_for('dean_dashboard')})
+
+    status_counts = {}
+    for status_name in status_by_equipment.values():
+        status_counts[status_name] = status_counts.get(status_name, 0) + 1
+    known_statuses = {'Available', 'Borrowed', 'Under Maintenance'}
+    status_chart = [
+        {'label': 'Available', 'value': status_counts.get('Available', 0), 'tone': 'success'},
+        {'label': 'Borrowed', 'value': status_counts.get('Borrowed', 0), 'tone': 'teal'},
+        {'label': 'Under maintenance', 'value': status_counts.get('Under Maintenance', 0), 'tone': 'danger'},
+    ]
+    other_recorded = sum(value for name, value in status_counts.items() if name not in known_statuses)
+    if other_recorded:
+        status_chart.append({'label': 'Other recorded status', 'value': other_recorded, 'tone': 'neutral'})
+    unrecorded_status = max(0, equipment_count - len(status_by_equipment))
+    if unrecorded_status:
+        status_chart.append({'label': 'No status recorded', 'value': unrecorded_status, 'tone': 'neutral'})
+    status_chart_max = max([row['value'] for row in status_chart] or [0]) or 1
+
+    dashboard_activity = []
+    recent_borrowings_query = CommunityBorrowing.query
+    if not current_user.can_manage_equipment:
+        recent_borrowings_query = recent_borrowings_query.filter_by(borrower_id=identity.user_id)
+    recent_dashboard_borrowings = recent_borrowings_query.order_by(
+        CommunityBorrowing.borrow_date.desc()).limit(8).all()
+    for borrowing in recent_dashboard_borrowings:
+        item_codes = ', '.join(line.equipment.equipment_code for line in borrowing.items if line.equipment) or 'No equipment listed'
+        dashboard_activity.append({
+            'type': 'Borrowing', 'detail': f'{item_codes} · request #{borrowing.borrowing_id}',
+            'status': borrowing.borrowing_status,
+            'tone': 'danger' if borrowing.borrowing_status == 'Overdue' else ('warning' if borrowing.borrowing_status in {'Pending', 'Return Requested'} else 'neutral'),
+            'timestamp': borrowing.borrow_date,
+        })
+    for issue in recent_issues:
+        dashboard_activity.append({
+            'type': 'Issue report', 'detail': f'{issue.equipment.equipment_code} · {issue.issue_title}',
+            'status': 'Reported', 'tone': 'teal', 'timestamp': issue.reported_at,
+        })
+    if can_view_student_details:
+        for maintenance_request in CommunityMaintenanceRequest.query.order_by(
+                CommunityMaintenanceRequest.requested_at.desc()).limit(8).all():
+            dashboard_activity.append({
+                'type': 'Maintenance request',
+                'detail': f'{maintenance_request.equipment.equipment_code} · request MR-{maintenance_request.request_id:06d}',
+                'status': maintenance_request.request_status,
+                'tone': 'success' if maintenance_request.request_status == 'Resolved' else ('warning' if maintenance_request.request_status == 'Pending' else 'teal'),
+                'timestamp': maintenance_request.requested_at,
+            })
+    dashboard_activity.sort(key=lambda row: row['timestamp'], reverse=True)
+    dashboard_activity = dashboard_activity[:10]
+
+    needs_attention = []
+    if dashboard_pending_count:
+        needs_attention.append({
+            'label': 'Pending approvals', 'count': dashboard_pending_count,
+            'detail': 'Requests are waiting for review.', 'url': pending_attention_url,
+            'action': pending_attention_label, 'tone': 'warning',
+        })
+    if dashboard_overdue_count:
+        needs_attention.append({
+            'label': 'Overdue items', 'count': dashboard_overdue_count,
+            'detail': 'Items passed their expected return date.',
+            'url': url_for('equipment_dashboard', view='approvals') if current_user.can_manage_equipment else url_for('borrower_dashboard', view='borrowings'),
+            'action': 'Review overdue items', 'tone': 'danger',
+        })
+    if new_maintenance_count:
+        needs_attention.append({
+            'label': 'New maintenance requests', 'count': new_maintenance_count,
+            'detail': 'New QR reports are waiting for staff review.',
+            'url': url_for('equipment_dashboard', view='maintenance'),
+            'action': 'Open Maintenance', 'tone': 'teal',
+        })
+
     return render_template('role_dashboard.html',
         dashboard_title=role_titles.get(role, 'Equipment dashboard'),
         dashboard_role=('Asset Head' if role == 'dean' else role.replace('_', ' ').title()), cards=cards,
@@ -4539,7 +5022,12 @@ def role_dashboard():
         is_management=current_user.is_management,
         is_admin=current_user.is_admin,
         public_tunnel=get_public_tunnel_snapshot() if current_user.is_admin else None,
-        can_manage_equipment=current_user.can_manage_equipment)
+        can_manage_equipment=current_user.can_manage_equipment,
+        summary_metrics=summary_metrics, needs_attention=needs_attention,
+        dashboard_activity=dashboard_activity, status_chart=status_chart,
+        status_chart_max=status_chart_max,
+        can_view_student_details=can_view_student_details,
+        can_view_pc_status=can_view_pc_status)
 
 
 @app.route('/borrower')
@@ -4860,7 +5348,8 @@ def community_borrow_request(equipment_id):
 def community_review_borrowing(borrowing_id):
     borrowing = db.session.get(CommunityBorrowing, borrowing_id)
     decision = str(request.form.get('decision', '')).strip().lower()
-    outcome, message = review_borrowing_request(borrowing, decision, current_user._get_current_object())
+    outcome, message = review_borrowing_request(
+        borrowing, decision, current_user._get_current_object(), request.form.get('reason'))
     if outcome in {'invalid', 'forbidden'}:
         flash(message, 'error')
         return redirect(url_for('equipment_dashboard' if current_user.can_manage_equipment else 'borrower_dashboard'))
@@ -4982,6 +5471,30 @@ def community_request_maintenance(equipment_id):
     db.session.commit()
     flash('Maintenance request saved.', 'success')
     return redirect(url_for('equipment_dashboard'))
+
+
+@app.route('/equipment/maintenance/request/<int:request_id>', methods=['GET', 'POST'])
+@login_required
+def view_student_maintenance_request(request_id):
+    if not can_view_student_maintenance(current_user._get_current_object()):
+        abort(403)
+    task = db.session.get(CommunityMaintenanceRequest, request_id)
+    if not task:
+        abort(404)
+    if request.method == 'POST':
+        require_network_csrf()
+        next_status = str(request.form.get('request_status', '')).strip()
+        if next_status not in {'Pending', 'In Progress', 'Resolved'}:
+            abort(400, description='Choose Pending, In Progress, or Resolved.')
+        task.request_status = next_status
+        task.is_new = False
+        db.session.commit()
+        flash('Maintenance request status updated.', 'success')
+        return redirect(url_for('view_student_maintenance_request', request_id=task.request_id))
+
+    return render_template('maintenance_request_detail.html', task=task,
+        dashboard_view='maintenance', role=current_user.role,
+        csrf_token=network_csrf_token())
 
 
 @app.route('/community/maintenance/schedule/<int:equipment_id>', methods=['POST'])
@@ -5186,14 +5699,19 @@ def community_equipment_qr_image(equipment_id):
     try:
         import qrcode
         from qrcode.constants import ERROR_CORRECT_H
-        from qrcode.image.svg import SvgPathImage
-        qr_code = qrcode.QRCode(box_size=10, border=4, error_correction=ERROR_CORRECT_H)
-        qr_code.add_data(equipment_mobile_url(qr))
-        qr_code.make(fit=True)
-        image = qr_code.make_image(image_factory=SvgPathImage)
+        from qrcode.image.svg import SvgImage
+
+        class WhiteBackgroundSvgImage(SvgImage):
+            background = QR_BACKGROUND
+
+        qr_code = build_qr_code(
+            equipment_mobile_url(qr), box_size=10, error_correction=ERROR_CORRECT_H)
+        image = qr_code.make_image(image_factory=WhiteBackgroundSvgImage)
+        svg_data = image.to_string().replace(
+            b'<svg:rect ', b'<svg:rect fill="#000000" ')
     except ImportError:
         return jsonify({'ok': False, 'error': 'QR image support is not installed on this server.'}), 503
-    output = io.BytesIO(image.to_string())
+    output = io.BytesIO(svg_data)
     return send_file(output, mimetype='image/svg+xml', download_name=f"equipment-{item.equipment_code}-qr.svg", max_age=300)
 
 
@@ -5367,29 +5885,38 @@ def dean_dashboard():
                 force=request.args.get('refresh') == '1')
     all_pcs = PC.query.order_by(PC.room, PC.name).all()
     pcs = [pc for pc in all_pcs if lan_summary and is_network_client_ip(pc.lan_ip, lan_summary)]
+    pc_statuses = get_pc_statuses(pcs)
     pc_view = request.args.get('pc_view', 'overview')
     if pc_view not in {'overview', 'last_opened'}:
         pc_view = 'overview'
     pc_search = request.args.get('pc_q', '').strip()
+    status_filter = request.args.get('status', 'all')
+    status_values = {'Online', 'Offline', 'Not installed', 'Reachable - agent not installed'}
+    if status_filter not in status_values:
+        status_filter = 'all'
     if pc_search:
         needle = pc_search.casefold()
         pcs = [pc for pc in pcs if needle in ' '.join((pc.name, pc.lan_ip or '', pc.room or '')).casefold()]
+    if status_filter != 'all':
+        pcs = [pc for pc in pcs if pc_statuses.get(pc.id) == status_filter]
     if pc_view == 'last_opened':
         pcs = sorted(pcs, key=lambda pc: pc.last_agent_seen_at or datetime.min, reverse=True)
     saved_pc_ips = {pc.lan_ip for pc in all_pcs if pc.lan_ip}
     online_window_seconds = get_agent_online_window_seconds()
     now_dt = datetime.now()
     active_pc_ids = {session.pc_id for session in Session.query.filter_by(end_time=None).all()}
-    online_pc_ids = {pc.id for pc in pcs if is_pc_online(pc, now_dt, online_window_seconds)}
+    online_pc_ids = {pc.id for pc in all_pcs if pc_statuses.get(pc.id) == 'Online'}
     in_use_pc_ids = {pc.id for pc in pcs if pc.is_occupied} | active_pc_ids | online_pc_ids
     pc_status_chart = [
-        {"label": "Ready", "value": sum(pc.id not in in_use_pc_ids for pc in pcs), "color": "#36c98f"},
-        {"label": "In use", "value": sum(pc.id in in_use_pc_ids for pc in pcs), "color": "#ff7184"},
-        {"label": "Online", "value": sum(pc.id in online_pc_ids for pc in pcs), "color": "#58a8ff"},
+        {"label": "Online", "value": sum(pc_statuses.get(pc.id) == 'Online' for pc in all_pcs if lan_summary and is_network_client_ip(pc.lan_ip, lan_summary)), "color": "#36a879"},
+        {"label": "Offline", "value": sum(pc_statuses.get(pc.id) == 'Offline' for pc in all_pcs if lan_summary and is_network_client_ip(pc.lan_ip, lan_summary)), "color": "#d58b24"},
+        {"label": "Not installed", "value": sum(pc_statuses.get(pc.id) == 'Not installed' for pc in all_pcs if lan_summary and is_network_client_ip(pc.lan_ip, lan_summary)), "color": "#6b7788"},
+        {"label": "Reachable - agent not installed", "value": sum(pc_statuses.get(pc.id) == 'Reachable - agent not installed' for pc in all_pcs if lan_summary and is_network_client_ip(pc.lan_ip, lan_summary)), "color": "#315d91"},
     ]
     return render_template('dean.html', pcs=pcs, pc_status_chart=pc_status_chart,
         room_networks=room_networks, selected_network=selected_network, saved_pc_ips=saved_pc_ips,
-        lan_summary=lan_summary, gateway_scan=gateway_scan, pc_view=pc_view, pc_search=pc_search)
+        lan_summary=lan_summary, gateway_scan=gateway_scan, pc_view=pc_view, pc_search=pc_search,
+        pc_statuses=pc_statuses, status_filter=status_filter, status_values=sorted(status_values))
 
 
 @app.route('/dean/analytics')
@@ -5545,19 +6072,85 @@ def dean_pc_command():
         abort(400, description=str(error))
     pc = db.session.get(PC, request.form.get('pc_id', type=int))
     command = str(request.form.get('command', '')).lower()
-    if not pc or not is_network_client_ip(pc.lan_ip, summary) or command not in ALLOWED_LAN_COMMANDS:
+    if not pc or not is_network_client_ip(pc.lan_ip, summary) or command not in {'lock', 'restart', 'shutdown', 'wake'}:
         abort(400, description='Select a registered PC and valid command for this gateway.')
+    online = is_pc_online(pc, datetime.now(), 45)
+    if command == 'wake':
+        if not pc.mac_address:
+            flash(f'{pc.name} has no saved MAC address for Wake-on-LAN.', 'error')
+            return redirect(url_for('dean_dashboard', network_id=room_network.id))
+        ok = send_wake_packet(pc.mac_address, pc.lan_ip)
+        db.session.add(AdminLog(admin_name=current_user.username, action=f'Wake-on-LAN sent to {pc.name} ({pc.mac_address})' if ok else f'Wake-on-LAN failed for {pc.name}'))
+        db.session.commit()
+        flash(f'Wake packet sent to {pc.name}.' if ok else f'Could not send a wake packet to {pc.name}.', 'success' if ok else 'error')
+        return redirect(url_for('dean_dashboard', network_id=room_network.id))
+    if not online:
+        flash(f'{pc.name} is offline. Lock, Restart, and Shutdown require an online agent.', 'error')
+        return redirect(url_for('dean_dashboard', network_id=room_network.id))
     ok, message = send_lan_command(pc.name, command, {'requested_by': current_user.username, 'reason': 'Asset Head remote control'})
     db.session.add(AdminLog(admin_name=current_user.username, action=f'Asset Head LAN command {command} to {pc.name}: {message}'))
     db.session.commit(); flash(message, 'success' if ok else 'error')
     return redirect(url_for('dean_dashboard', network_id=room_network.id))
 
 
+@app.route('/dean/pcs/status')
+@login_required
+def dean_pc_status():
+    if not (current_user.is_dean or current_user.is_admin): abort(403)
+    network = get_saved_room_network(request.args.get('network_id'))
+    summary = build_saved_ipv4_network_summary(network)
+    pcs = [pc for pc in PC.query.order_by(PC.room, PC.name).all() if is_network_client_ip(pc.lan_ip, summary)]
+    statuses = get_pc_statuses(pcs)
+    counts = {name: sum(value == name for value in statuses.values()) for name in ['Online', 'Offline', 'Not installed', 'Reachable - agent not installed']}
+    return jsonify({'ok': True, 'pcs': {str(pc.id): {'status': statuses[pc.id], 'last_seen': pc.last_agent_seen_at.isoformat(timespec='seconds') if pc.last_agent_seen_at else None, 'online': statuses[pc.id] == 'Online', 'has_mac': bool(pc.mac_address)} for pc in pcs}, 'counts': counts}), 200
+
+
+@app.route('/dean/pcs/<int:pc_id>/mac', methods=['POST'])
+@login_required
+def dean_pc_save_mac(pc_id):
+    if not (current_user.is_dean or current_user.is_admin): abort(403)
+    require_network_csrf()
+    pc = db.session.get(PC, pc_id)
+    if not pc: abort(404)
+    raw_mac = re.sub(r'[^0-9A-Fa-f]', '', request.form.get('mac_address', ''))
+    if raw_mac and not re.fullmatch(r'[0-9A-Fa-f]{12}', raw_mac):
+        flash('Enter a valid MAC address.', 'error')
+    else:
+        pc.mac_address = ':'.join(raw_mac[i:i+2] for i in range(0, 12, 2)).upper() if raw_mac else None
+        db.session.commit()
+        flash(f'Saved MAC address for {pc.name}.', 'success')
+    return redirect(url_for('dean_dashboard', network_id=request.form.get('network_id')))
+
+
+@app.route('/dean/pcs/<int:pc_id>/errors', methods=['GET', 'POST'])
+@login_required
+def dean_pc_errors(pc_id):
+    if not (current_user.is_dean or current_user.is_admin): abort(403)
+    pc = db.session.get(PC, pc_id)
+    if not pc: abort(404)
+    if request.method == 'POST':
+        require_network_csrf()
+        if not is_pc_online(pc, datetime.now(), 45):
+            return jsonify({'ok': False, 'error': 'The PC is offline; the last saved log remains available.'}), 409
+        queued, created = enqueue_lan_command(pc.name, 'collect_errors', {'requested_by': current_user.username})
+        db.session.add(AdminLog(admin_name=current_user.username, action=f'Requested error logs from {pc.name}'))
+        db.session.commit()
+        return jsonify({'ok': True, 'message': 'Refresh requested.' if created else 'A refresh is already queued.', 'command_id': queued.id}), 202
+    try:
+        events = json.loads(pc.error_logs or '[]')
+        if not isinstance(events, list): events = []
+    except (TypeError, ValueError):
+        events = ([{'date_time': pc.hardware_scanned_at.strftime('%Y-%m-%d %H:%M:%S') if pc.hardware_scanned_at else '',
+            'level': 'Error', 'log': 'Legacy report', 'source': 'Previously saved agent log',
+            'event_id': '', 'message': pc.error_logs}] if pc.error_logs else [])
+    return jsonify({'ok': True, 'pc_name': pc.name, 'events': events[:100], 'updated_at': pc.hardware_scanned_at.isoformat(timespec='seconds') if pc.hardware_scanned_at else None, 'message': 'No error events were found in the last 7 days.' if pc.hardware_scanned_at and not events else ('No report has been collected yet.' if not pc.hardware_scanned_at else '')}), 200
+
+
 @app.route('/equipment/report.csv')
 @login_required
 def download_equipment_report():
     if not current_staff_or_redirect(): return redirect(url_for('index'))
-    stream = io.StringIO()
+    stream = io.StringIO(newline='')
     writer = csv.writer(stream)
     writer.writerow(['Equipment code', 'Equipment name', 'Laboratory', 'Category', 'Brand', 'Model', 'Serial number', 'Acquisition date', 'Acquisition cost', 'Current status', 'Description'])
     equipment_rows = CommunityEquipment.query.order_by(CommunityEquipment.equipment_code).all()
@@ -5567,7 +6160,7 @@ def download_equipment_report():
             item.category.category_name, item.brand or '', item.model or '', item.serial_number or '',
             item.acquisition_date.isoformat() if item.acquisition_date else '', item.acquisition_cost or '',
             status_by_equipment.get(item.equipment_id, 'Unknown'), item.description or ''])
-    return app.response_class(stream.getvalue(), mimetype='text/csv', headers={
+    return app.response_class(stream.getvalue().encode('utf-8-sig'), mimetype='text/csv; charset=utf-8', headers={
         'Content-Disposition': 'attachment; filename=equipment-report.csv'
     })
 
@@ -5950,12 +6543,11 @@ def download_pc_qr(pc_id):
     try:
         import qrcode
         from qrcode.constants import ERROR_CORRECT_H
-        qr = qrcode.QRCode(box_size=10, border=4, error_correction=ERROR_CORRECT_H)
-        qr.add_data(f'PYPONDO-PC:{pc.id}:{pc.name}')
-        qr.make(fit=True)
+        qr = build_qr_code(
+            f'PYPONDO-PC:{pc.id}:{pc.name}', box_size=10, error_correction=ERROR_CORRECT_H)
         # The default PNG factory pulls in PIL lazily, so a missing Pillow only
         # surfaces here -- keep generation inside the guard to answer 503, not 500.
-        image = qr.make_image(fill_color='black', back_color='white')
+        image = qr.make_image(fill_color=QR_FOREGROUND, back_color=QR_BACKGROUND)
     except ImportError:
         return 'QR image support is not installed on this server.', 503
     output = io.BytesIO()
@@ -6247,6 +6839,16 @@ def pc_command():
         flash('Invalid command.', 'error')
         return redirect(url_for('index'))
 
+    if command == 'wake':
+        if not pc.mac_address or not send_wake_packet(pc.mac_address, pc.lan_ip):
+            flash('Wake-on-LAN requires a saved MAC address and a reachable LAN.', 'error')
+            return redirect(url_for('index'))
+        flash(f'Wake packet sent to {pc.name}.', 'success')
+        return redirect(url_for('index'))
+    if not is_pc_online(pc, datetime.now(), 45):
+        flash(f'{pc.name} is offline. This action requires an online agent.', 'error')
+        return redirect(url_for('index'))
+
     payload = {
         "requested_by": current_user.username,
         "skip_user_approval": command in {"lock", "restart", "shutdown"}
@@ -6281,6 +6883,15 @@ def api_pc_command():
             "error": "Invalid command",
             "allowed_commands": sorted(ALLOWED_LAN_COMMANDS)
         }), 400
+    pc = PC.query.filter_by(name=pc_name).first()
+    if not pc:
+        return jsonify({'ok': False, 'error': 'unknown PC'}), 404
+    if command == 'wake':
+        if not pc.mac_address or not send_wake_packet(pc.mac_address, pc.lan_ip):
+            return jsonify({'ok': False, 'error': 'Wake-on-LAN requires a saved MAC address'}), 409
+        return jsonify({'ok': True, 'message': f'Wake packet sent to {pc.name}'}), 200
+    if command in {'lock', 'restart', 'shutdown'} and not is_pc_online(pc, datetime.now(), 45):
+        return jsonify({'ok': False, 'error': 'PC is offline'}), 409
     if payload is not None and not isinstance(payload, dict):
         return jsonify({"ok": False, "error": "payload must be an object"}), 400
 
@@ -6488,187 +7099,95 @@ def api_admin_auto_assign_ips():
 
 @app.route('/api/agent/register-lan', methods=['POST'])
 def api_agent_register_lan():
-    shared_token = get_lan_agent_token()
-
-    provided_token = request.headers.get("X-Agent-Token", "").strip()
-    if provided_token != shared_token:
-        return jsonify({"ok": False, "error": "unauthorized"}), 401
-
+    if not agent_request_allowed():
+        return jsonify({'ok': False, 'error': 'HTTPS and the configured LAN subnet are required'}), 403
+    enrollment_key = get_lan_agent_token()
+    supplied_key = request.headers.get('X-Enrollment-Key', '').strip()
+    if not enrollment_key or not secrets.compare_digest(supplied_key, enrollment_key):
+        return jsonify({'ok': False, 'error': 'invalid enrollment key'}), 401
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'ok': False, 'error': 'a JSON object is required'}), 400
-    raw_name = data.get('pc_name')
-    if not isinstance(raw_name, str) or not raw_name.strip() or len(raw_name.strip()) > 255:
-        return jsonify({'ok': False, 'error': 'a valid pc_name is required'}), 400
-    pc_name = raw_name.strip()
-    body_ip = None
-    if 'lan_ip' in data:
-        if not isinstance(data['lan_ip'], str):
-            return jsonify({'ok': False, 'error': 'invalid LAN IP'}), 400
-        body_ip = normalize_lan_ip(data['lan_ip'])
-        if not body_ip:
-            return jsonify({'ok': False, 'error': 'invalid LAN IP'}), 400
-    detected_ip = body_ip or get_client_ip_from_request()
-    if not detected_ip:
-        return jsonify({'ok': False, 'error': 'unable to determine LAN IP'}), 400
-    room_networks = RoomNetwork.query.all()
-    gateway_ips = get_gateway_ipv4_set() | {network.gateway_ip for network in room_networks if network.gateway_ip}
-    if ':' not in detected_ip and detected_ip in gateway_ips:
-        return jsonify({'ok': False, 'error': 'gateway IP cannot be assigned to a PC'}), 400
-    agent_port = normalize_agent_port(data.get('agent_port', os.getenv('LAN_AGENT_DEFAULT_PORT', '5001')))
-    if not agent_port:
-        return jsonify({'ok': False, 'error': 'invalid agent_port'}), 400
-
-    named_pc = PC.query.filter_by(name=pc_name).first()
-    ip_matches = PC.query.filter_by(lan_ip=detected_ip).all()
-    if len(ip_matches) > 1 or (named_pc and ip_matches and ip_matches[0].id != named_pc.id):
-        return jsonify({'ok': False, 'error': 'PC identity conflicts with an existing IP assignment'}), 409
-    pc = named_pc or next(iter(ip_matches), None)
-    if pc is None:
-        return jsonify({'ok': False, 'error': 'admin approval required; save this PC from gateway discovery first'}), 403
-    previous_ip = normalize_ipv4(pc.lan_ip or '')
-    if previous_ip:
-        for room_network in room_networks:
-            try:
-                subnet = ipaddress.IPv4Network(room_network.cidr, strict=False)
-            except ValueError:
-                continue
-            if ipaddress.IPv4Address(previous_ip) in subnet and not is_network_client_ip(detected_ip,
-                    {'cidr': str(subnet), 'gateway_ipv4': room_network.gateway_ip}):
-                return jsonify({'ok': False, 'error': 'admin approval required to move this PC to another network'}), 403
-
-    pc.lan_ip = detected_ip
-    pc.lan_port = agent_port
-    pc.room = room_for_ip(detected_ip) or pc.room
-    mark_pc_agent_seen(pc)
-    db.session.add(AdminLog(admin_name=f"agent:{pc_name}", action=f"Auto-registered LAN target {detected_ip}:{agent_port}"))
-    db.session.commit()
-    cmd = pick_next_lan_command_for_names([pc.name, pc_name])
-    pending_command = None
-    if cmd is not None:
-        try:
-            payload = json.loads(cmd.payload_json or "{}")
-        except Exception:
-            payload = {}
-        pending_command = {
-            "command_id": cmd.id,
-            "pc_name": cmd.pc_name,
-            "command": cmd.command,
-            "payload": payload
-        }
-
-    return jsonify({
-        "ok": True,
-        "pc_name": pc_name,
-        "lan_ip": detected_ip,
-        "lan_port": agent_port,
-        "room": pc.room,
-        "pending_command": pending_command
-    }), 200
+    pc_name = str(data.get('pc_name') or '').strip()
+    mac = re.sub(r'[^0-9A-Fa-f]', '', str(data.get('mac_address') or '')).upper()
+    if not pc_name or len(pc_name) > 20 or not re.fullmatch(r'[0-9A-F]{12}', mac):
+        return jsonify({'ok': False, 'error': 'valid saved PC name and MAC address are required'}), 400
+    with PC_REGISTRATION_LOCK:
+        pc = PC.query.filter_by(name=pc_name).first()
+        if not pc:
+            return jsonify({'ok': False, 'error': 'PC must be saved by an administrator before enrollment'}), 403
+        duplicate_mac = PC.query.filter(PC.mac_address == ':'.join(mac[i:i+2] for i in range(0, 12, 2)), PC.id != pc.id).first()
+        if duplicate_mac:
+            return jsonify({'ok': False, 'error': 'this PC is already enrolled under another record'}), 409
+        formatted_mac = ':'.join(mac[i:i+2] for i in range(0, 12, 2))
+        if pc.mac_address and pc.mac_address.lower() != formatted_mac.lower():
+            return jsonify({'ok': False, 'error': 'PC name and MAC do not match the saved PC record'}), 409
+        token = secrets.token_urlsafe(40)
+        pc.agent_token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+        pc.mac_address = formatted_mac
+        detected_ip = normalize_lan_ip(request.remote_addr or '')
+        if detected_ip:
+            pc.lan_ip = detected_ip
+            pc.lan_port = normalize_agent_port(os.getenv('LAN_AGENT_DEFAULT_PORT', '5001'))
+            pc.room = room_for_ip(detected_ip) or pc.room
+        mark_pc_agent_seen(pc)
+        db.session.add(AdminLog(admin_name=f'agent:{pc_name}', action=f'Enrolled LAN agent for {pc.name} ({formatted_mac})'))
+        db.session.commit()
+    return jsonify({'ok': True, 'pc_name': pc.name, 'agent_token': token}), 200
 
 
 @app.route('/api/agent/pull-command', methods=['POST'])
 def api_agent_pull_command():
-    shared_token = get_lan_agent_token()
-    provided_token = request.headers.get("X-Agent-Token", "").strip()
-    if provided_token != shared_token:
-        return jsonify({"ok": False, "error": "unauthorized"}), 401
-
-    data = request.get_json(silent=True) or {}
-    pc_name = str(data.get("pc_name", "")).strip()
-    body_ip = normalize_lan_ip(str(data.get("lan_ip", "")).strip()) if data.get("lan_ip") else None
-    caller_ip = body_ip or get_client_ip_from_request()
-    matched_pc = PC.query.filter_by(lan_ip=caller_ip).first() if caller_ip and ":" not in caller_ip else None
-    candidate_names = []
-    if pc_name:
-        candidate_names.append(pc_name)
-    if matched_pc and matched_pc.name not in candidate_names:
-        candidate_names.append(matched_pc.name)
-    if not candidate_names:
-        return jsonify({"ok": False, "error": "pc_name or recognized lan_ip is required"}), 400
-
-    touched_pc = matched_pc or PC.query.filter(PC.name.in_(candidate_names)).first()
-    if touched_pc:
-        mark_pc_agent_seen(touched_pc)
-        db.session.commit()
-
-    cmd = pick_next_lan_command_for_names(candidate_names)
+    pc = authenticated_lan_pc()
+    if not pc:
+        return jsonify({'ok': False, 'error': 'unknown or unauthorized agent'}), 401
+    mark_pc_agent_seen(pc)
+    caller_ip = normalize_lan_ip(request.remote_addr or '')
+    if caller_ip and pc.lan_ip != caller_ip:
+        pc.lan_ip = caller_ip
+        pc.room = room_for_ip(caller_ip) or pc.room
+    db.session.commit()
+    cmd = pick_next_lan_command_for_names([pc.name])
     if cmd is None:
-        return jsonify({"ok": True, "no_command": True}), 200
-
+        return jsonify({'ok': True, 'no_command': True}), 200
     try:
-        payload = json.loads(cmd.payload_json or "{}")
-    except Exception:
+        payload = json.loads(cmd.payload_json or '{}')
+    except (TypeError, ValueError):
         payload = {}
-
-    return jsonify({
-        "ok": True,
-        "no_command": False,
-        "command_id": cmd.id,
-        "pc_name": cmd.pc_name,
-        "command": cmd.command,
-        "payload": payload
-    }), 200
+    return jsonify({'ok': True, 'no_command': False, 'command_id': cmd.id,
+        'pc_name': pc.name, 'command': cmd.command, 'payload': payload}), 200
 
 
 @app.route('/api/agent/ack-command', methods=['POST'])
 def api_agent_ack_command():
-    shared_token = get_lan_agent_token()
-    provided_token = request.headers.get("X-Agent-Token", "").strip()
-    if provided_token != shared_token:
-        return jsonify({"ok": False, "error": "unauthorized"}), 401
-
+    pc = authenticated_lan_pc()
+    if not pc:
+        return jsonify({'ok': False, 'error': 'unknown or unauthorized agent'}), 401
     data = request.get_json(silent=True) or {}
-    pc_name = str(data.get("pc_name", "")).strip()
-    body_ip = normalize_lan_ip(str(data.get("lan_ip", "")).strip()) if data.get("lan_ip") else None
-    caller_ip = body_ip or get_client_ip_from_request()
-    command_id = data.get("command_id")
-    ok_flag = bool(data.get("ok", False))
-    message = str(data.get("message", "")).strip()[:500]
-
     try:
-        command_id = int(command_id)
+        command_id = int(data.get('command_id'))
     except (TypeError, ValueError):
-        return jsonify({"ok": False, "error": "command_id must be an integer"}), 400
-
+        return jsonify({'ok': False, 'error': 'command_id must be an integer'}), 400
     cmd = db.session.get(LanCommand, command_id)
-    if not cmd:
-        return jsonify({"ok": False, "error": "command not found"}), 404
-
-    allowed = False
-    if pc_name and cmd.pc_name == pc_name:
-        allowed = True
-    if not allowed and caller_ip and ":" not in caller_ip:
-        mapped_pc = PC.query.filter_by(lan_ip=caller_ip).first()
-        if mapped_pc and mapped_pc.name == cmd.pc_name:
-            allowed = True
-    if not allowed:
-        return jsonify({"ok": False, "error": "pc identity mismatch"}), 403
-
-    touched_pc = PC.query.filter_by(name=cmd.pc_name).first()
-    if touched_pc:
-        mark_pc_agent_seen(touched_pc)
-        diagnostics = data.get('diagnostics')
-        if isinstance(diagnostics, dict):
-            touched_pc.motherboard = str(diagnostics.get('motherboard') or diagnostics.get('mainboard') or '')[:255] or touched_pc.motherboard
-            touched_pc.ram_type = str(diagnostics.get('ram_type') or '')[:80] or touched_pc.ram_type
-            touched_pc.ram_capacity = str(diagnostics.get('ram_capacity') or diagnostics.get('ram_size') or '')[:80] or touched_pc.ram_capacity
-            logs = diagnostics.get('error_logs')
-            if isinstance(logs, list):
-                logs = '\n'.join(str(item) for item in logs)
-            if logs is not None:
-                touched_pc.error_logs = str(logs)[:20000]
-            touched_pc.hardware_scanned_at = datetime.now()
-
-    cmd.status = "done" if ok_flag else "failed"
+    if not cmd or cmd.pc_name != pc.name:
+        return jsonify({'ok': False, 'error': 'command identity mismatch'}), 403
+    ok_flag = bool(data.get('ok', False))
+    message = str(data.get('message', '')).strip()[:500]
+    mark_pc_agent_seen(pc)
+    diagnostics = data.get('diagnostics')
+    if isinstance(diagnostics, dict):
+        pc.motherboard = str(diagnostics.get('motherboard') or diagnostics.get('mainboard') or '')[:255] or pc.motherboard
+        pc.ram_type = str(diagnostics.get('ram_type') or '')[:80] or pc.ram_type
+        pc.ram_capacity = str(diagnostics.get('ram_capacity') or diagnostics.get('ram_size') or '')[:80] or pc.ram_capacity
+        if isinstance(diagnostics.get('error_logs'), list):
+            pc.error_logs = json.dumps(diagnostics['error_logs'][:100], ensure_ascii=False)[:50000]
+        pc.hardware_scanned_at = datetime.now()
+    cmd.status = 'done' if ok_flag else 'failed'
     cmd.completed_at = datetime.now()
-    cmd.result_message = message or ("ok" if ok_flag else "failed")
-    db.session.add(AdminLog(
-        admin_name=f"agent:{pc_name}",
-        action=f"Ack LAN command #{cmd.id} ({cmd.command}) -> {cmd.status}: {cmd.result_message}"
-    ))
+    cmd.result_message = message or ('ok' if ok_flag else 'failed')
+    db.session.add(AdminLog(admin_name=f'agent:{pc.name}', action=f'Ack LAN command #{cmd.id} ({cmd.command}) -> {cmd.status}: {cmd.result_message}'))
     db.session.commit()
-    return jsonify({"ok": True, "command_id": cmd.id, "status": cmd.status}), 200
+    return jsonify({'ok': True, 'command_id': cmd.id, 'status': cmd.status}), 200
 
 
 if __name__ == '__main__':
@@ -6679,10 +7198,41 @@ if __name__ == '__main__':
     
     with app.app_context():
         initialize_database()
-    
-    app_host = (os.getenv("APP_HOST") or os.getenv("FLASK_HOST") or "0.0.0.0").strip() or "0.0.0.0"
-    app_port = int((os.getenv("APP_PORT") or os.getenv("PORT") or os.getenv("FLASK_PORT") or "5000").strip())
-    app_debug = str(os.getenv("APP_DEBUG", "0")).strip().lower() in {"1", "true", "yes"}
-    
-    # Suppress banner and use_reloader to reduce console spam
-    app.run(host=app_host, port=app_port, debug=app_debug, use_reloader=False)
+
+    run_mode = os.getenv('TECHPULSE_MODE', 'local').strip().lower()
+    if run_mode == 'local':
+        app_host = '127.0.0.1'
+        app_port = 5000
+        app_url = f'http://127.0.0.1:{app_port}'
+        tls_context = None
+        print(f'TechPulse mode: Local development (this PC only)\nOpen: {app_url}', flush=True)
+    elif run_mode == 'lan':
+        app_host = str(LAN_AGENT_CONFIG.get('server_bind_ip') or '').strip()
+        if not app_host:
+            raise RuntimeError('LAN server address is missing from lan_agent_config.json.')
+        app_port = int(LAN_AGENT_CONFIG.get('server_port') or os.getenv('APP_PORT') or '5000')
+
+        def configured_path(config_key):
+            configured = str(LAN_AGENT_CONFIG.get(config_key) or '').strip()
+            if not configured:
+                return ''
+            path = configured if os.path.isabs(configured) else os.path.join(basedir, configured)
+            return os.path.abspath(path)
+
+        cert_path = configured_path('tls_cert')
+        key_path = configured_path('tls_key')
+        if not (cert_path and key_path and os.path.isfile(cert_path) and os.path.isfile(key_path)):
+            raise RuntimeError(
+                'LAN HTTPS certificate or key is missing. Run setup_lan_server_tls.ps1 '
+                'from the PythonProject folder before starting LAN mode.'
+            )
+        tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls_context.load_cert_chain(certfile=cert_path, keyfile=key_path)
+        app_url = f'https://{app_host}:{app_port}'
+        print(f'TechPulse mode: LAN (HTTPS, debug off)\nOpen: {app_url}', flush=True)
+    else:
+        raise RuntimeError("Invalid TECHPULSE_MODE. Use 'local' or 'lan'.")
+
+    app.run(host=app_host, port=app_port, debug=False, use_reloader=False,
+            threaded=True, ssl_context=tls_context)

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maintenance request MR-{{ '%06d'|format(task.request_id) }} · TechPulse</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/community_equipment.css') }}">
+  {% include '_dashboard_container_theme.html' %}
+</head>
+<body>
+  {% include '_dashboard_nav.html' %}
+  {% set header_title = 'Maintenance request details' %}
+  {% set header_subtitle = 'MR-' ~ ('%06d'|format(task.request_id)) %}
+  {% set header_role = role|replace('_', ' ')|title %}
+  {% include '_app_header.html' %}
+  <main>
+    {% with messages=get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}<div class="flash">{{ message }}</div>{% endfor %}
+    {% endwith %}
+    <section class="panel">
+      <p><a href="{{ url_for('equipment_dashboard', view='maintenance') }}">← Back to Maintenance</a></p>
+      <h1>Request MR-{{ '%06d'|format(task.request_id) }}</h1>
+      <p><strong>Status:</strong> <span class="tag">{{ task.request_status }}</span>
+        {% if task.is_new %}<span class="tag" style="background:#176b58;color:#fff">New</span>{% endif %}</p>
+      <div class="columns">
+        <div>
+          <h2>Student details</h2>
+          <p><strong>Student name:</strong> {{ task.student_name or '—' }}</p>
+          <p><strong>Program:</strong> {{ task.student_program or '—' }}</p>
+          <p><strong>Year:</strong> {{ task.student_year or '—' }}</p>
+        </div>
+        <div>
+          <h2>Equipment</h2>
+          <p><strong>Equipment:</strong> {{ task.equipment.equipment_code }} · {{ task.equipment.equipment_name }}</p>
+          <p><strong>Serial number:</strong> {{ task.equipment.serial_number or '—' }}</p>
+          <p><strong>Category:</strong> {{ task.equipment.category.category_name if task.equipment.category else 'Uncategorized' }}</p>
+          <p><strong>Date/time:</strong> {{ task.requested_at.strftime('%d %b %Y %H:%M') }}</p>
+        </div>
+      </div>
+      <h2>Problem</h2>
+      <p>{{ task.student_problem or task.request_description }}</p>
+      <form method="post" action="{{ url_for('view_student_maintenance_request', request_id=task.request_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="request-status">Update status</label>
+        <select id="request-status" name="request_status" required>
+          {% for status in ['Pending', 'In Progress', 'Resolved'] %}
+          <option value="{{ status }}" {% if task.request_status == status %}selected{% endif %}>{{ status }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit">Save status</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

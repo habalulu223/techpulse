@@ -1,0 +1,22 @@
+/* QR pixels stay independent of the page theme: black modules on opaque white. */
+img.qr-image,
+img.qr,
+.pairing-qr img {
+  display: block;
+  background-color: #ffffff !important;
+  color-scheme: light;
+  filter: none !important;
+  opacity: 1 !important;
+  mix-blend-mode: normal !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.pairing-qr {
+  background: #ffffff !important;
+  filter: none !important;
+  box-shadow: none !important;
+}

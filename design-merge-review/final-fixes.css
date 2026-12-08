@@ -1,0 +1,4 @@
+﻿html, body, main, .dash-nav { scrollbar-width: none; }
+html::-webkit-scrollbar, body::-webkit-scrollbar,
+main::-webkit-scrollbar, .dash-nav::-webkit-scrollbar { display: none; }
+.nav-links a:not(.btn):hover { color: #176b87 !important; }

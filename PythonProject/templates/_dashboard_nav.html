@@ -19,9 +19,13 @@
    <span class="dash-nav-group-label">Equipment</span>
   <a href="{{ url_for('equipment_dashboard') }}" {% if p.startswith('/equipment') and v == 'inventory' %}aria-current="page"{% endif %}><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Equipment</a>
    <span class="dash-nav-group-label">Transactions</span>
-  <a href="{{ url_for('equipment_dashboard', view='approvals') }}" {% if p.startswith('/equipment') and v == 'approvals' %}aria-current="page"{% endif %}><i class="fa-solid fa-right-left" aria-hidden="true"></i> Borrowing &amp; Return</a>
+  {% set pending_borrowing_total = pending_borrowing_count() %}
+  <a href="{{ url_for('equipment_dashboard', view='approvals') }}" {% if p.startswith('/equipment') and v == 'approvals' %}aria-current="page"{% endif %}><i class="fa-solid fa-right-left" aria-hidden="true"></i> Borrowing &amp; Return{% if pending_borrowing_total %} <span class="nav-count" aria-label="{{ pending_borrowing_total }} pending borrow requests">{{ pending_borrowing_total }}</span>{% endif %}</a>
    <span class="dash-nav-group-label">Issues &amp; maintenance</span>
-  <a href="{{ url_for('equipment_dashboard', view='maintenance') }}" {% if p.startswith('/equipment') and v == 'maintenance' %}aria-current="page"{% endif %}><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i> Maintenance</a>
+  {% if current_user.is_admin or current_user.role in ('it_technician', 'laboratory_custodian') %}
+  {% set new_maintenance_count = new_student_maintenance_count() %}
+  <a href="{{ url_for('equipment_dashboard', view='maintenance') }}" {% if p.startswith('/equipment') and v == 'maintenance' %}aria-current="page"{% endif %}><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i> Maintenance{% if new_maintenance_count %} <span class="nav-count" aria-label="{{ new_maintenance_count }} new maintenance requests" style="display:inline-block;min-width:20px;margin-left:5px;padding:1px 6px;border-radius:12px;background:#176b58;color:#fff;text-align:center;font-size:.78em">{{ new_maintenance_count }}</span>{% endif %}</a>
+  {% endif %}
   <a href="{{ url_for('equipment_dashboard', view='reports') }}" {% if p.startswith('/equipment') and v == 'reports' %}aria-current="page"{% endif %}><i class="fa-solid fa-flag" aria-hidden="true"></i> Reports</a>
    <span class="dash-nav-group-label">Administration</span>
   <a href="{{ url_for('equipment_dashboard', view='catalogs') }}" {% if p.startswith('/equipment') and v == 'catalogs' %}aria-current="page"{% endif %}><i class="fa-solid fa-list" aria-hidden="true"></i> Catalogs</a>

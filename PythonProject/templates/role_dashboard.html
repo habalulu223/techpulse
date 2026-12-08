@@ -1,40 +1,124 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ dashboard_title }} · TechPulse</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/role_dashboard.css') }}">{% include '_dashboard_container_theme.html' %}</head>
-<body>
-{% include '_dashboard_nav.html' %}
-{% set header_title = dashboard_title %}
-{% set header_subtitle = 'Quick access to the equipment tools for your role.' %}
-{% set header_role = dashboard_role %}
-{% include '_app_header.html' %}
-<main>
-<div class="intro"><div><div class="eyebrow">Your workspace</div></div><a class="workspace-link" href="{{ url_for('equipment_dashboard' if can_manage_equipment else 'borrower_dashboard') }}">Open full workspace →</a></div>
+{% extends 'base.html' %}
 
-{% if is_management %}
-<section class="cards asset-head-cards" aria-label="Asset Head workspace">
-  {% set dashboard_tiles = [
-    ('Notifications', unread_count ~ ' unread notifications', 'View reports', url_for('equipment_dashboard', view='reports'), 'fa-bell'),
-    ('Borrow approvals', pending_count ~ ' requests waiting for review', 'Review requests', url_for('equipment_dashboard', view='approvals'), 'fa-inbox'),
-    ('Issue reports', issue_count ~ ' reports in the queue', 'Review reports', url_for('equipment_dashboard', view='reports'), 'fa-triangle-exclamation'),
-    ('Maintenance', attention_count ~ ' items need attention', 'Open maintenance', url_for('equipment_dashboard', view='maintenance'), 'fa-screwdriver-wrench'),
-    ('Equipment & inventory', equipment_count ~ ' registered · ' ~ available_count ~ ' available', 'Open inventory', url_for('equipment_dashboard', view='inventory'), 'fa-boxes-stacked'),
-    ('Campus PC monitoring', 'Campus PC status and discovery', 'Open PC monitor', url_for('dean_dashboard'), 'fa-desktop'),
-    ('Analytics', 'Borrowing and laboratory activity', 'View analytics', url_for('dean_analytics'), 'fa-chart-line'),
-    ('Catalogs & settings', 'Categories, locations and status options', 'Open catalogs', url_for('equipment_dashboard', view='catalogs'), 'fa-sliders'),
-    ('Equipment report', 'Download the current inventory summary', 'Download CSV', url_for('download_equipment_report'), 'fa-file-csv')
-  ] %}
-  {% for title, metric, action, target, icon in dashboard_tiles %}
-  <article class="card dashboard-tile"><div class="tile-heading"><h2>{{ title }}</h2><i class="fa-solid {{ icon }}" aria-hidden="true"></i></div><p class="tile-metric">{{ metric }}</p><a class="tile-primary" href="{{ target }}">{{ action }} <span aria-hidden="true">→</span></a></article>
+{% block document_title %}{{ dashboard_title }} · TechPulse{% endblock %}
+
+{% block content %}
+<section class="page-intro">
+  <div>
+    <p class="eyebrow">{{ dashboard_role }} workspace</p>
+    <h2>Dashboard overview</h2>
+    <p>Equipment status, requests that need attention, and recent activity.</p>
+  </div>
+  <a class="button" href="{{ url_for('equipment_dashboard' if can_manage_equipment else 'borrower_dashboard') }}">
+    <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Open workspace
+  </a>
+</section>
+
+<section class="summary-grid" aria-label="Equipment and operations summary">
+  {% for metric in summary_metrics %}
+    {% if metric.url %}<a class="summary-card summary-card--{{ metric.tone|default('neutral') }}" href="{{ metric.url }}">
+    {% else %}<article class="summary-card summary-card--{{ metric.tone|default('neutral') }}">{% endif %}
+      <div class="summary-card-top">
+        <span class="summary-label">{{ metric.label }}</span>
+        <span class="summary-icon"><i class="fa-solid {{ metric.icon }}" aria-hidden="true"></i></span>
+      </div>
+      <div><strong class="summary-value">{{ metric.value }}</strong><span class="summary-note">{{ metric.note }}</span></div>
+    {% if metric.url %}</a>{% else %}</article>{% endif %}
   {% endfor %}
 </section>
-{% else %}
-<section class="cards" aria-label="Dashboard actions">{% for card_group in cards|batch(2) %}<article class="card">{% if loop.first %}<div class="card-action"><h2>Notifications</h2><p>{{ unread_count }} unread notifications.</p></div>{% endif %}{% for card in card_group %}<div class="card-action"><h2>{{ card.title }}</h2><p>{{ card.description }}</p><a href="{{ card.url }}">{{ card.action }} &rarr;</a></div>{% endfor %}</article>{% endfor %}</section>
+
+<section class="dashboard-grid">
+  <article class="dashboard-panel">
+    <div class="panel-heading">
+      <div><h2><i class="fa-solid fa-list-check" aria-hidden="true"></i> Needs attention</h2>
+        <p>Open the relevant workspace to review these items.</p></div>
+    </div>
+    {% if needs_attention %}
+      <div class="attention-list">
+        {% for item in needs_attention %}
+          <a class="attention-item attention-item--{{ item.tone }}" href="{{ item.url }}">
+            <span class="attention-icon"><i class="fa-solid {% if item.tone == 'danger' %}fa-clock{% elif item.tone == 'teal' %}fa-screwdriver-wrench{% else %}fa-inbox{% endif %}" aria-hidden="true"></i></span>
+            <span class="attention-copy"><strong>{{ item.label }}</strong><span>{{ item.detail }} · {{ item.action }}</span></span>
+            <span class="attention-count">{{ item.count }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><strong>Nothing needs attention</strong><span>There are no pending approvals, overdue items, or new maintenance reports for your role.</span></div>
+    {% endif %}
+  </article>
+
+  <article class="dashboard-panel">
+    <div class="panel-heading">
+      <div><h2><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Equipment by status</h2>
+        <p>Latest recorded status for registered equipment.</p></div>
+    </div>
+    {% if equipment_count %}
+      <div class="status-chart" role="list" aria-label="Current equipment status counts">
+        {% for row in status_chart %}
+          <div class="status-chart-row" role="listitem">
+            <span class="status-chart-label">{{ row.label }}</span>
+            <span class="status-track" aria-hidden="true"><span class="status-fill status-fill--{{ row.tone }}" style="width: {{ (row.value / status_chart_max * 100)|round|int }}%"></span></span>
+            <strong class="status-chart-value">{{ row.value }}</strong>
+          </div>
+        {% endfor %}
+      </div>
+      <p class="chart-caption">Counts reflect recorded equipment and status history.</p>
+    {% else %}
+      <div class="empty-state"><strong>No equipment records yet</strong><span>Equipment status will appear here after items are registered.</span></div>
+    {% endif %}
+  </article>
+</section>
+
+<section class="dashboard-panel">
+  <div class="panel-heading">
+    <div><h2><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Recent activity</h2>
+      <p>Recent borrowing, issue, and maintenance records available to your role.</p></div>
+  </div>
+  {% if dashboard_activity %}
+    <div class="activity-table-wrap">
+      <table class="activity-table">
+        <thead><tr><th>Activity</th><th>Details</th><th>Status</th><th>Date and time</th></tr></thead>
+        <tbody>
+          {% for item in dashboard_activity %}
+            <tr>
+              <td><span class="activity-type"><i class="fa-solid {% if item.type == 'Borrowing' %}fa-right-left{% elif item.type == 'Issue report' %}fa-triangle-exclamation{% else %}fa-screwdriver-wrench{% endif %}" aria-hidden="true"></i>{{ item.type }}</span></td>
+              <td class="activity-detail">{{ item.detail }}</td>
+              <td><span class="badge badge--{{ item.tone }}">{{ item.status }}</span></td>
+              <td class="activity-time"><time datetime="{{ item.timestamp.isoformat() }}">{{ item.timestamp.strftime('%d %b %Y, %H:%M') }}</time></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state"><strong>No recent activity</strong><span>New activity will appear here when records are created.</span></div>
+  {% endif %}
+</section>
+
+{% if is_admin and public_tunnel %}
+<section class="dashboard-panel">
+  <div class="tunnel-row">
+    <div><h2>Public web tunnel</h2><div class="tunnel-status">Status: <strong>{{ public_tunnel.status|title }}</strong></div>
+      {% if public_tunnel.url %}<a class="tunnel-url" href="{{ public_tunnel.url }}" target="_blank" rel="noopener">{{ public_tunnel.url }}</a>
+      {% elif public_tunnel.error %}<div class="tunnel-error">{{ public_tunnel.error }}</div>{% endif %}
+    </div>
+    <div class="tunnel-actions">
+      {% if public_tunnel.status in ['starting', 'ready'] %}<form method="post" action="{{ url_for('admin_stop_public_route') }}"><button class="stop" type="submit">Stop tunnel</button></form>
+      {% else %}<form method="post" action="{{ url_for('admin_start_public_route') }}"><button type="submit">Start tunnel</button></form>{% endif %}
+    </div>
+  </div>
+</section>
 {% endif %}
-{% if is_admin %}<section class="panel"><div class="tunnel-row"><div><h2>Public web tunnel</h2><div class="tunnel-status">Status: <strong>{{ public_tunnel.status|title }}</strong></div>{% if public_tunnel.url %}<a class="tunnel-url" href="{{ public_tunnel.url }}" target="_blank" rel="noopener">{{ public_tunnel.url }}</a>{% elif public_tunnel.error %}<div class="tunnel-error">{{ public_tunnel.error }}</div>{% endif %}</div><div class="tunnel-actions">{% if public_tunnel.status in ['starting', 'ready'] %}<form method="post" action="{{ url_for('admin_stop_public_route') }}"><button class="stop" type="submit">Stop tunnel</button></form>{% else %}<form method="post" action="{{ url_for('admin_start_public_route') }}"><button type="submit">Start tunnel</button></form>{% endif %}</div></div></section>{% endif %}<section class="panel"><h2>{{ 'Recent issue reports' if can_manage_equipment else 'My recent issue reports' }}</h2>{% for issue in recent_issues %}<div class="issue"><b>{{ issue.issue_title }}</b> · {{ issue.equipment.equipment_code }}<div class="muted">{{ issue.reported_at.strftime('%d %b %Y, %H:%M') }}{% if can_manage_equipment %} · {{ issue.reporter.first_name }} {{ issue.reporter.last_name }}{% endif %}</div></div>{% else %}<div class="empty">No issue reports yet.</div>{% endfor %}</section>
-</main>
-</body>
-</html>
+
+{% if cards %}
+<section>
+  <div class="panel-heading"><div><h2><i class="fa-solid fa-bolt" aria-hidden="true"></i> Quick access</h2><p>Tools available for your role.</p></div></div>
+  <div class="quick-links">
+    {% for card in cards %}
+      <a class="quick-link-card" href="{{ card.url }}"><span><strong>{{ card.title }}</strong><span>{{ card.description }}</span></span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

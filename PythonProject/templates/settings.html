@@ -14,8 +14,6 @@
 {% set header_actions = [{'label': 'Back to profile', 'url': url_for('profile.profile_page'), 'icon': 'fa-solid fa-arrow-left'}] %}
 {% include '_app_header.html' %}
 <main class="settings-main">
-<p class="settings-back"><a class="btn btn-secondary" href="{{ url_for('profile.profile_page') }}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to profile</a></p>
-<h1>Settings</h1>
 <p class="subtitle">Your appearance preferences are saved to your account and apply on every page.</p>
 {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="flash {{ category }}" role="status">{{ message }}</div>{% endfor %}{% endwith %}
 

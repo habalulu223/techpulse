@@ -1,0 +1,25 @@
+{# Single workspace header shared by every signed-in page. Pages may set
+   header_title, header_subtitle, header_role and header_actions (a list of
+   {label, url, icon}) before including this file; everything else is fixed so
+   the top chrome matches on every page. #}
+<header class="app-header">
+  <div class="app-header-inner">
+    <div class="app-header-heading">
+      <a class="app-header-brand" href="{{ url_for('role_dashboard') }}">TechPulse</a>
+      <div class="app-header-titles">
+        <h1 class="app-header-title">{{ header_title or 'Dashboard' }}</h1>
+        {% if header_subtitle %}<p class="app-header-sub">{{ header_subtitle }}</p>{% endif %}
+      </div>
+    </div>
+    <div class="app-header-actions">
+      {% for action in header_actions or [] %}
+        <a class="header-action-button" href="{{ action.url }}">{% if action.icon %}<i class="{{ action.icon }}" aria-hidden="true"></i>{% endif %}{{ action.label }}</a>
+      {% endfor %}
+      {% set display_role = 'Asset Head' if current_user.role == 'dean' else (header_role or current_user.role|replace('_', ' ')|title) %}
+      <span class="app-header-user">{{ current_user.full_name or current_user.username }} · {{ display_role }}</span>
+      <a class="profile-avatar-link" href="{{ url_for('profile.profile_page') }}" aria-label="Open profile" title="Open profile">
+        {% if current_user.profile_picture %}<img src="{{ url_for('profile.profile_picture', v=profile_picture_version) }}" alt="">{% else %}<span class="profile-avatar-initials" aria-hidden="true">{% set avatar_name = current_user.full_name or current_user.username %}{{ avatar_name.split()[0][0]|upper }}{% if avatar_name.split()|length > 1 %}{{ avatar_name.split()[-1][0]|upper }}{% endif %}</span>{% endif %}
+      </a>
+    </div>
+  </div>
+</header>

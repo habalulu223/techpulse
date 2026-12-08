@@ -1,0 +1,500 @@
+
+/* TechPulse - system-wide visual refresh (presentation only).
+   Loaded last on every full page. No routes, markup behavior, or scripts changed. */
+:root{
+ --tp-bg:#f1f5f9;--tp-surface:#fff;--tp-ink:#172b43;--tp-muted:#64748b;
+ --tp-line:#e2e8f0;--tp-primary:#1769aa;--tp-primary-dark:#104b7d;
+ --tp-navy:#0b1f3a;--tp-navy-2:#102a4c;--tp-shadow:0 8px 24px rgba(15,35,60,.07);
+ --tp-radius:16px;
+}
+html{scroll-behavior:smooth}
+body{font-family:Inter,"Segoe UI",system-ui,sans-serif!important;background:var(--tp-bg)!important;color:var(--tp-ink)!important}
+body:has(.app-header):has(.dash-nav){background:linear-gradient(135deg,#f4f7fb 0%,#edf3f9 100%)!important}
+body:has(.app-header) .app-header{
+ position:sticky!important;top:0!important;z-index:30!important;
+ background:rgba(255,255,255,.94)!important;backdrop-filter:blur(14px);
+ border-bottom:1px solid #e5ebf2!important;box-shadow:0 3px 16px rgba(15,35,60,.045)!important;
+ min-height:76px!important
+}
+.app-header-inner{max-width:1600px!important;min-height:76px!important;padding:12px 30px!important;gap:18px!important}
+.app-header-brand{font-weight:850!important;letter-spacing:-.7px!important;color:#123a5b!important}
+.app-header-title{font-size:24px!important;font-weight:800!important;letter-spacing:-.6px!important}
+.app-header-sub{margin-top:3px!important;color:#718096!important}
+.app-header-user{background:#f1f5f9!important;border:1px solid #e2e8f0!important;border-radius:999px!important;padding:9px 13px!important;font-weight:650!important}
+.header-action-button{border-radius:10px!important;padding:10px 14px!important;font-weight:700!important}
+.profile-avatar-link{border:2px solid #dbeafe!important;box-shadow:0 2px 8px #0f274018!important}
+.dash-nav{
+ background:linear-gradient(180deg,#0b1f3a 0%,#102a4c 55%,#0b2543 100%)!important;
+ border-right:1px solid rgba(255,255,255,.08)!important;box-shadow:8px 0 28px rgba(10,31,58,.10)!important;
+ padding:24px 15px 20px!important
+}
+.dash-brand{font-size:24px!important;font-weight:850!important;letter-spacing:-.8px!important;color:#fff!important;padding:5px 13px 25px!important}
+.dash-nav-group-label{color:#8da8c3!important;font-size:10px!important;letter-spacing:1.2px!important;font-weight:800!important;text-transform:uppercase!important;padding:17px 13px 8px!important}
+.dash-nav a:not(.dash-brand){display:flex!important;align-items:center!important;gap:12px!important;margin:3px 0!important;padding:11px 13px!important;border-radius:11px!important;color:#d4e0ed!important;font-weight:600!important;transition:background .18s ease,transform .18s ease!important}
+.dash-nav a:not(.dash-brand) i{width:19px!important;text-align:center!important;color:#9db8d2!important}
+.dash-nav a:not(.dash-brand):hover{background:rgba(255,255,255,.09)!important;color:#fff!important;transform:translateX(2px)}
+.dash-nav a[aria-current="page"]{background:linear-gradient(100deg,#1769aa,#2384d4)!important;color:#fff!important;box-shadow:0 6px 16px rgba(0,93,170,.28)!important}
+.dash-nav a[aria-current="page"] i{color:#fff!important}
+.dash-nav .dash-logout{margin-top:20px!important;border:1px solid rgba(255,255,255,.12)!important;color:#ffd6d6!important}
+body:has(.app-header):has(.dash-nav) main{max-width:1600px!important;padding:30px clamp(18px,3vw,42px)!important}
+body:has(.app-header):has(.dash-nav) main>*+*{margin-top:22px!important}
+body:has(.app-header):has(.dash-nav) h1{font-size:clamp(23px,2vw,30px)!important;font-weight:800!important;letter-spacing:-.7px!important}
+body:has(.app-header):has(.dash-nav) h2{font-size:18px!important;font-weight:750!important}
+.card,.panel,.stat,.metric,.section,article,.analytics-card,.section-card,.catalog-panel,.pairing-card,.qr-card,.error-card,.register-box,.login-box{
+ border:1px solid #e3eaf2!important;border-radius:16px!important;box-shadow:var(--tp-shadow)!important
+}
+.card,.panel,.stat,.metric,.analytics-card,.section-card,.catalog-panel{padding:20px!important}
+.stats{gap:16px!important}
+.stat,.metric,.analytics-tile{transition:transform .18s ease,box-shadow .18s ease!important}
+.stat:hover,.metric:hover,.analytics-tile:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(15,35,60,.10)!important}
+button,.btn,input[type=submit],.button,.primary-button{
+ border-radius:10px!important;font-weight:700!important;transition:transform .16s ease,box-shadow .16s ease,background .16s ease!important
+}
+button:hover,.btn:hover,input[type=submit]:hover,.button:hover,.primary-button:hover{transform:translateY(-1px);box-shadow:0 7px 16px rgba(23,105,170,.18)}
+input:not([type=checkbox]):not([type=radio]),select,textarea{
+ border:1px solid #d7e1ec!important;border-radius:10px!important;background:#fff!important;
+ min-height:42px;box-shadow:inset 0 1px 2px rgba(15,35,60,.025)!important
+}
+input:focus,select:focus,textarea:focus{outline:0!important;border-color:#4b9bd7!important;box-shadow:0 0 0 3px rgba(35,132,212,.13)!important}
+table{border-collapse:separate!important;border-spacing:0!important;width:100%}
+thead th{background:#f3f7fb!important;color:#52677e!important;font-size:11px!important;letter-spacing:.65px!important;text-transform:uppercase!important;font-weight:800!important;border-bottom:1px solid #e2e8f0!important}
+th,td{padding:13px 15px!important;border-bottom:1px solid #edf1f5!important}
+tbody tr:hover{background:#f7fbff!important}
+.badge,.status,.pill{border-radius:999px!important;font-weight:750!important;padding:5px 10px!important}
+a{transition:color .15s ease,background .15s ease!important}
+img{max-width:100%}
+:focus-visible{outline:3px solid rgba(35,132,212,.45)!important;outline-offset:2px!important}
+/* Public/auth pages */
+body.login-intro,body:has(.register-box),body:has(.qr-card),body:has(.error-card){
+ background:radial-gradient(ellipse at 15% 15%,rgba(36,132,212,.20),transparent 38%),
+ linear-gradient(135deg,#091c34 0%,#102e50 58%,#124c69 100%)!important;
+ min-height:100vh!important
+}
+.login-shell,.register-box,.qr-card,.error-card{
+ background:rgba(255,255,255,.97)!important;border:1px solid rgba(255,255,255,.45)!important;
+ border-radius:22px!important;box-shadow:0 24px 70px rgba(0,0,0,.24)!important
+}
+.login-box,.register-box{padding:clamp(26px,4vw,42px)!important}
+.login-box h1,.register-box h1{font-weight:850!important;letter-spacing:-.8px!important;color:#102a46!important}
+.login-box button,.register-box button,.qr-card button,.error-card .actions a{background:linear-gradient(100deg,#1769aa,#2186c9)!important;color:#fff!important;border:0!important}
+.login-back{color:#fff!important;background:rgba(255,255,255,.12)!important;border:1px solid rgba(255,255,255,.2)!important;border-radius:10px!important;padding:10px 14px!important}
+body:has(.topbar) {background:#f3f6fa!important}
+.topbar{background:rgba(255,255,255,.94)!important;backdrop-filter:blur(12px);border-bottom:1px solid #e4eaf1!important;box-shadow:0 3px 18px rgba(15,35,60,.05)!important}
+.topbar .brand{font-weight:850!important;letter-spacing:-.7px!important}
+.hero{padding-top:clamp(60px,9vw,110px)!important;padding-bottom:clamp(60px,8vw,96px)!important}
+.hero h1{font-weight:850!important;letter-spacing:-1.4px!important;line-height:1.08!important}
+.hero-copy{color:#52677e!important;line-height:1.8!important}
+.qr-card,.error-card{margin:clamp(24px,7vh,70px) auto!important;padding:clamp(24px,4vw,42px)!important}
+@media(max-width:900px){
+ .app-header-inner{padding:12px 16px!important;flex-wrap:wrap!important}
+ body:has(.app-header):has(.dash-nav){padding-left:0!important}
+ .dash-nav{position:relative!important;width:100%!important;height:auto!important;max-height:none!important}
+ body:has(.app-header):has(.dash-nav) main{padding:18px!important}
+ .app-header-user{display:none!important}
+}
+@media(max-width:600px){
+ .app-header-title{font-size:20px!important}
+ .app-header-inner{gap:10px!important}
+ main{padding:16px!important}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ table{display:block;overflow-x:auto;white-space:nowrap}
+}
+
+/* Dashboard chrome: keep the header visually continuous with the sidebar and
+   allow long labels/content to wrap instead of being clipped. */
+body:has(.app-header):has(.dash-nav) .app-header {
+ background:linear-gradient(180deg,#0b1f3a 0%,#102a4c 55%,#0b2543 100%)!important;
+ border-bottom:1px solid rgba(255,255,255,.10)!important;
+ box-shadow:0 6px 18px rgba(10,31,58,.16)!important;
+}
+body:has(.app-header):has(.dash-nav) .app-header-brand,
+body:has(.app-header):has(.dash-nav) .app-header-title {
+ color:#fff!important;
+ -webkit-text-fill-color:#fff!important;
+}
+body:has(.app-header):has(.dash-nav) .app-header-sub {
+ color:#b9c9da!important;
+ -webkit-text-fill-color:#b9c9da!important;
+}
+body:has(.app-header):has(.dash-nav) .app-header-user {
+ background:rgba(255,255,255,.10)!important;
+ border-color:rgba(255,255,255,.18)!important;
+ color:#e5eef7!important;
+ -webkit-text-fill-color:#e5eef7!important;
+}
+body:has(.app-header):has(.dash-nav) .header-action-button {
+ background:#1769aa!important;
+ border-color:#2384d4!important;
+ color:#fff!important;
+}
+body:has(.app-header):has(.dash-nav) .header-action-button:hover {
+ background:#2384d4!important;
+ border-color:#4b9bd7!important;
+}
+body:has(.app-header):has(.dash-nav) .profile-avatar-link {
+ background:rgba(255,255,255,.12)!important;
+ border-color:rgba(255,255,255,.28)!important;
+ color:#fff!important;
+}
+body:has(.app-header):has(.dash-nav) .profile-avatar-link * {
+ color:#fff!important;
+ -webkit-text-fill-color:#fff!important;
+}
+
+/* Keep shared dashboard header text readable on every dashboard variant. */
+body:has(.app-header) .app-header-title,
+body:has(.app-header) .app-header-title * {
+ color:#f8fbff!important;
+ -webkit-text-fill-color:#f8fbff!important;
+}
+body:has(.app-header) .app-header-sub {
+ color:#d5e3f0!important;
+ -webkit-text-fill-color:#d5e3f0!important;
+}
+body:has(.app-header) .app-header-user {
+ color:#eef6ff!important;
+ -webkit-text-fill-color:#eef6ff!important;
+}
+body:has(.app-header) .header-action-button {
+ color:#fff!important;
+ -webkit-text-fill-color:#fff!important;
+}
+
+/* Do not crop headings, labels, table cells, or card copy when a function has
+   longer data. Tables retain their intentional horizontal scrolling. */
+body:has(.app-header):has(.dash-nav) :is(h1,h2,h3,h4,p,li,dt,dd,label,legend,caption,td,th,a,button,summary) {
+ overflow-wrap:anywhere;
+}
+body:has(.app-header):has(.dash-nav) :is(.card,.panel,.section,article,.stat,.metric,.analytics-card,.section-card) {
+ overflow:visible;
+}
+body:has(.app-header):has(.dash-nav) main,
+body:has(.app-header):has(.dash-nav) .app-header-inner,
+body:has(.app-header):has(.dash-nav) .app-header-heading,
+body:has(.app-header):has(.dash-nav) .app-header-titles,
+body:has(.app-header):has(.dash-nav) .app-header-actions {
+ min-width:0;
+}
+body:has(.app-header):has(.dash-nav) .app-header-inner {
+ min-height:76px!important;
+ height:auto!important;
+}
+
+/* Keep the navigation usable, but remove the scrollbar chrome from the design. */
+.dash-nav {
+ scrollbar-width:none!important;
+ -ms-overflow-style:none!important;
+}
+.dash-nav::-webkit-scrollbar {
+ width:0!important;
+ height:0!important;
+ display:none!important;
+}
+
+/* Dashboard pages: remove the browser scrollbar chrome without disabling page
+   scrolling for long dashboards. */
+html:has(.app-header):has(.dash-nav),
+body:has(.app-header):has(.dash-nav) {
+ scrollbar-width:none!important;
+ -ms-overflow-style:none!important;
+}
+html:has(.app-header):has(.dash-nav)::-webkit-scrollbar,
+body:has(.app-header):has(.dash-nav)::-webkit-scrollbar {
+ width:0!important;
+ height:0!important;
+ display:none!important;
+}
+
+/* Final accessibility tokens: honor saved appearance settings after legacy page styles. */
+:root {
+ --tp-bg:#f3f6fa;--tp-surface:#fff;--tp-ink:#243447;--tp-muted:#536174;
+ --tp-line:#d7dee8;--tp-accent:#176b87;--tp-accent-strong:#145a70;
+ --tp-accent-soft:#eaf3f6;--tp-navy:#176b87;--tp-navy-border:#176b87;
+ --tp-shadow:0 2px 8px rgba(28,43,63,.08);--tp-radius:12px;
+}
+html[data-theme="dark"] {
+ color-scheme:dark;--tp-bg:#0d1726;--tp-surface:#152238;--tp-ink:#e7eef8;
+ --tp-muted:#bdc9d8;--tp-line:#34445c;--tp-accent:#4a9bb0;
+ --tp-accent-strong:#a2d9e6;--tp-accent-soft:#1b2c42;--tp-navy:#286f86;
+ --tp-navy-border:#559bb0;--tp-shadow:0 4px 16px rgba(0,0,0,.32);
+}
+body { font-family:var(--tp-font,Inter,"Segoe UI",system-ui,sans-serif)!important; font-size:var(--tp-fs-body,15px)!important; }
+html[data-font="system"] { --tp-font:system-ui,-apple-system,"Segoe UI",sans-serif; }
+html[data-font="serif"] { --tp-font:Georgia,"Times New Roman",serif; }
+html[data-font="inter"] { --tp-font:Inter,"Segoe UI",system-ui,sans-serif; }
+html[data-font-size="compact"] { --tp-fs-body:14px;--tp-fs-muted:14px; }
+html[data-font-size="default"] { --tp-fs-body:15px;--tp-fs-muted:14px; }
+html[data-font-size="large"] { --tp-fs-body:17px;--tp-fs-muted:15px; }
+body:has(.app-header) { background:var(--tp-bg)!important; background-image:none!important; }
+body:has(.app-header):has(.dash-nav) :is(.card,.panel,.section,.metric,.analytics-card,.section-card,.status-chart,.qr-card) {
+ background:var(--tp-surface)!important;border:1px solid var(--tp-line)!important;
+ border-radius:var(--tp-radius)!important;box-shadow:var(--tp-shadow)!important;color:var(--tp-ink)!important;
+}
+body:has(.app-header):has(.dash-nav) :is(p,small,.muted,.sub,.empty,.panel-intro,.metric-label,.metric-sub,.description,.subtitle) {
+ color:var(--tp-muted)!important;font-size:max(14px,var(--tp-fs-muted,14px))!important;
+}
+body:has(.app-header):has(.dash-nav) :is(td,th,li,summary,label,dd,dt,.row) { color:var(--tp-ink)!important;font-size:max(14px,1em); }
+body:has(.app-header):has(.dash-nav) .app-header-sub { color:#d5e3f0!important; }
+body:has(.app-header):has(.dash-nav) .profile-avatar-initials { color:#145a70!important; }
+html[data-theme="dark"] body:has(.app-header) { color:var(--tp-ink)!important; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) :is(.card,.panel,.section,.metric,.analytics-card,.section-card,.status-chart,.qr-card) {
+ background:var(--tp-surface)!important;border-color:var(--tp-line)!important;color:var(--tp-ink)!important;
+}
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) :is(p,small,.muted,.sub,.empty,.panel-intro,.metric-label,.metric-sub,.description,.subtitle) { color:var(--tp-muted)!important; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) :is(td,th,li,summary,label,dd,dt,.row) { color:var(--tp-ink)!important; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) input:not([type=checkbox]):not([type=radio]),
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) select,
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) textarea { background:#101c2e!important;color:var(--tp-ink)!important;border-color:#50627b!important; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) input::placeholder,
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) textarea::placeholder { color:#bdc9d8!important;opacity:1; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) thead th { background:#1b2c42!important;color:#dce7f4!important; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) .app-header { background:#101c2e!important;border-color:#34445c!important; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) .app-header-brand,
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) .app-header-title { color:#f4f7fb!important; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) .app-header-user { background:#1b2c42!important;color:#e7eef8!important;border-color:#34445c!important; }
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) .profile-avatar-initials { color:#e7eef8!important; }
+.asset-head-cards { grid-template-columns:repeat(3,minmax(0,1fr))!important;align-items:stretch; }
+.dashboard-tile { display:flex!important;flex-direction:column;min-height:190px; }
+.dashboard-tile .tile-primary { margin-top:auto;width:100%; }
+.equipment-fields { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px; }
+.equipment-fields > div { padding:10px;border:1px solid var(--tp-line);border-radius:8px;background:var(--tp-surface); }
+.equipment-fields dt { color:var(--tp-muted)!important;font-weight:650; }
+.equipment-fields dd { color:var(--tp-ink)!important; }
+.equipment-actions { display:flex;flex-direction:column;gap:8px;margin-top:auto; }
+.equipment-actions .primary-action,.equipment-actions .secondary-action { display:flex;justify-content:center;align-items:center;min-height:42px;padding:9px 12px;border-radius:8px;text-align:center;font-weight:700; }
+.equipment-actions .primary-action { background:var(--tp-navy)!important;color:#fff!important;border:1px solid var(--tp-navy-border)!important; }
+.equipment-actions .secondary-action { width:100%;background:var(--tp-surface)!important;color:var(--tp-accent-strong)!important;border:1px solid var(--tp-line)!important; }
+.equipment-actions .deactivate-qr-form { margin:0; }
+.dashboard-tile .tile-metric { color:var(--tp-ink)!important;font-size:20px!important;font-weight:750!important; }
+body:has(.app-header):has(.dash-nav) .dashboard-tile .tile-metric { color:var(--tp-ink)!important;font-size:max(20px,var(--tp-fs-body,15px))!important;font-weight:750!important; }
+.tag.status-badge,.due-tag { font-size:14px!important; }
+.tag.status-ok { background:#e8f4ed!important;color:#1b6442!important; }
+.tag.status-warn { background:#fff2d5!important;color:#6a4d00!important; }
+.tag.status-danger { background:#fff0ef!important;color:#8e2424!important; }
+.tag.status-neutral { background:#eef1f6!important;color:#43536b!important; }
+thead th,.user-table th,.catalog-table th { font-size:14px!important; }
+.dash-nav-group-label { font-size:12px!important; }
+.row .inline form { flex:1 1 130px;min-width:0;margin:0; }
+.row .inline button { width:100%;white-space:normal; }
+.audit-table-wrap,.user-table-wrap,.catalog-table-wrap { max-width:100%;overflow:auto; }
+.audit-table { width:100%;min-width:600px;border-collapse:collapse; }
+.audit-table th,.audit-table td { padding:11px 12px;text-align:left;vertical-align:top; }
+html[data-theme="dark"] .equipment-fields > div { background:#18273c; }
+html[data-theme="dark"] .search-hint { background:#1b2c42;border-color:var(--tp-line);color:var(--tp-ink); }
+html[data-theme="dark"] .tag.status-ok { background:#183a2f!important;color:#b6f0cf!important; }
+html[data-theme="dark"] .tag.status-warn { background:#493815!important;color:#ffe2a6!important; }
+html[data-theme="dark"] .tag.status-danger { background:#4b252b!important;color:#ffc1c8!important; }
+html[data-theme="dark"] .tag.status-neutral { background:#26364b!important;color:#dbe5f2!important; }
+html[data-theme="dark"] .qr-card { background:#152238!important;border-color:#34445c!important;color:#e7eef8!important; }
+html[data-theme="dark"] body:has(.qr-card) { background:#0d1726!important; }
+@media(max-width:1100px){.asset-head-cards{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:620px){.asset-head-cards,.equipment-fields{grid-template-columns:1fr!important}.dashboard-tile{min-height:165px}.row .inline{flex-wrap:wrap}.row .inline form{flex:1 1 100%}}
+
+/* Logout is an explicit POST button inside the shared sidebar. */
+.dash-nav .dash-logout-form { display:block!important;width:100%;margin:auto 0 0!important; }
+.dash-nav button.dash-logout { display:flex!important;align-items:center;justify-content:flex-start;gap:12px;width:100%;min-height:46px;margin:0!important;padding:11px 13px!important;border:1px solid rgba(255,255,255,.2)!important;border-radius:11px!important;background:rgba(255,255,255,.08)!important;color:#ffe1e5!important;-webkit-text-fill-color:#ffe1e5!important;box-shadow:none!important;text-align:left; }
+.dash-nav button.dash-logout:hover,.dash-nav button.dash-logout:focus-visible { background:rgba(255,255,255,.16)!important;color:#fff!important;-webkit-text-fill-color:#fff!important; }
+.dash-nav button.dash-logout:active { background:#223b58!important;color:#fff!important;-webkit-text-fill-color:#fff!important; }
+@media(max-width:1024px){.dash-nav .dash-logout-form{width:auto;margin:0 0 0 auto!important;}}
+
+/* Maintenance triggers are disclosure controls styled as real, high-contrast buttons. */
+body:has(.equipment-card) .maintenance-action { margin:8px 0!important;border:0!important;padding:0!important; }
+body:has(.equipment-card) .maintenance-action .btn {
+ box-sizing:border-box;appearance:none;display:inline-flex;align-items:center;justify-content:center;
+ min-height:46px;padding:11px 14px!important;border:1px solid #145a70!important;border-radius:9px!important;
+ font:inherit!important;font-weight:700!important;line-height:1.3;text-align:center;text-decoration:none;
+ box-shadow:none!important;text-shadow:none!important;-webkit-tap-highlight-color:transparent;
+ transition:background-color .15s ease,color .15s ease,border-color .15s ease;
+}
+body:has(.equipment-card) .maintenance-action .btn-outline { background:#fff!important;color:#145a70!important;-webkit-text-fill-color:#145a70!important; }
+body:has(.equipment-card) .maintenance-action .btn-primary { background:#176b87!important;color:#fff!important;-webkit-text-fill-color:#fff!important; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger.btn {
+ display:inline-flex!important;align-items:center;justify-content:center;gap:8px;
+ width:fit-content;max-width:100%;min-height:46px;padding:11px 14px!important;margin:0!important;
+ border:1px solid #145a70!important;border-radius:9px!important;
+ background:#fff!important;color:#145a70!important;-webkit-text-fill-color:#145a70!important;
+ box-shadow:none!important;text-shadow:none!important;text-align:center;font:inherit!important;
+ font-weight:700!important;line-height:1.3;white-space:normal;cursor:pointer;list-style:none;
+ -webkit-tap-highlight-color:transparent;transition:background-color .15s ease,color .15s ease,border-color .15s ease;
+}
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger::-webkit-details-marker { display:none; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger::marker { content:""; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger::before,
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger::after { content:none!important;display:none!important; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger:hover { background:#eaf3f6!important;color:#104b7d!important;-webkit-text-fill-color:#104b7d!important;border-color:#176b87!important; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger[aria-disabled="true"] { background:#eef1f6!important;color:#536174!important;-webkit-text-fill-color:#536174!important;border-color:#b8c2d0!important;cursor:not-allowed;opacity:1; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger:focus-visible { outline:3px solid #176b87!important;outline-offset:3px; }
+body:has(.equipment-card) .maintenance-action > summary.maintenance-trigger:active { background:#104b7d!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border-color:#104b7d!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)!important;transform:none!important; }
+body:has(.equipment-card) .maintenance-action-form button.btn-primary {
+ display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;min-width:150px;
+ padding:11px 16px!important;border:1px solid #145a70!important;border-radius:9px!important;
+ background:#176b87!important;color:#fff!important;-webkit-text-fill-color:#fff!important;
+ box-shadow:none!important;text-shadow:none!important;font:inherit!important;font-weight:700!important;
+ -webkit-tap-highlight-color:transparent;transition:background-color .15s ease,border-color .15s ease;
+}
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:hover,
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:focus-visible { background:#145a70!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border-color:#104b7d!important; }
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:focus-visible { outline:3px solid #176b87!important;outline-offset:3px; }
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:active { background:#104b7d!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border-color:#104b7d!important;transform:none!important; }
+body:has(.equipment-card) .maintenance-action-form button.btn-primary:disabled { background:#536174!important;color:#fff!important;-webkit-text-fill-color:#fff!important;border-color:#536174!important;cursor:wait;opacity:1; }
+body:has(.equipment-card) .maintenance-action-form button.is-loading { cursor:wait; }
+.btn-spinner { width:15px;height:15px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:btn-spin .7s linear infinite; }
+@keyframes btn-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce){.btn-spinner{animation-duration:1.5s}}
+
+/* Keep saved theme colors in sync across every signed-in workspace. These
+   shared rules resolve legacy page styles that left pale text on the light
+   canvas or dark cards on a light background. */
+body:has(.app-header):has(.dash-nav) {
+  background: var(--tp-bg) !important;
+  color: var(--tp-ink) !important;
+  overflow-x: clip !important;
+}
+body:has(.app-header):has(.dash-nav) main {
+  background: transparent !important;
+  color: var(--tp-ink) !important;
+  width: auto !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+}
+body:has(.app-header):has(.dash-nav) main :is(h1,h2,h3,h4) {
+  color: var(--tp-ink) !important;
+  -webkit-text-fill-color: var(--tp-ink) !important;
+}
+body:has(.app-header):has(.dash-nav) main :is(.subtitle,.sub,.muted,.help,.empty-state) {
+  color: var(--tp-muted) !important;
+  -webkit-text-fill-color: var(--tp-muted) !important;
+}
+body:has(.app-header):has(.dash-nav) main :is(.panel,.card,.section,.equipment-card,.metric,.analytics-card,.section-card,.status-chart) {
+  background: var(--tp-surface) !important;
+  border-color: var(--tp-line) !important;
+  color: var(--tp-ink) !important;
+}
+body:has(.app-header):has(.dash-nav) main :is(.panel,.card,.section,.equipment-card,.metric,.analytics-card,.section-card,.status-chart) :is(h1,h2,h3,h4,p,small,.muted,.sub,label,dt,dd,span) {
+  color: var(--tp-ink) !important;
+  -webkit-text-fill-color: var(--tp-ink) !important;
+}
+body:has(.app-header):has(.dash-nav) main :is(.panel,.card,.section,.equipment-card,.metric,.analytics-card,.section-card,.status-chart) :is(.muted,.sub,small,.help) {
+  color: var(--tp-muted) !important;
+  -webkit-text-fill-color: var(--tp-muted) !important;
+}
+
+/* Preserve the full sidebar on short screens and show all destinations on
+   tablet and phone widths without a hidden horizontal scroll strip. */
+.dash-nav { scrollbar-width: thin !important; }
+.dash-nav::-webkit-scrollbar { display: initial !important; width: 7px !important; height: 7px !important; }
+.dash-nav::-webkit-scrollbar-track { background: rgba(255, 255, 255, .10); border-radius: 99px; }
+.dash-nav::-webkit-scrollbar-thumb { background: rgba(198, 209, 220, .48); border-radius: 99px; }
+@media (max-width: 1024px) {
+  .dash-nav {
+    position: relative !important;
+    display: flex !important;
+    width: 100% !important;
+    max-width: 100vw !important;
+    height: auto !important;
+    max-height: none !important;
+    flex-flow: row nowrap !important;
+    align-items: center !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    padding: 10px 14px !important;
+  }
+  .dash-nav .dash-brand { flex: 0 0 auto !important; }
+  .dash-nav-group-label { display: none !important; }
+  .dash-nav a:not(.dash-brand) { flex: 0 0 auto !important; min-width: max-content !important; white-space: nowrap !important; }
+  .dash-nav .dash-logout-form { flex: 0 0 auto !important; width: auto !important; margin: 0 0 0 auto !important; }
+  .dash-nav .dash-logout { width: 100% !important; margin: 0 !important; }
+}
+body:has(.app-header):has(.dash-nav) main.password-main,
+body:has(.app-header):has(.dash-nav) .password-card,
+body:has(.app-header):has(.dash-nav) .password-card form,
+body:has(.app-header):has(.dash-nav) .password-card .field {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+}
+
+/* PC Lab cards inherit the saved theme so their names and supporting details
+   remain readable in both themes. Disabled controls retain readable labels. */
+body:has(.app-header):has(.dash-nav) main .pc-card {
+  background: var(--tp-surface) !important;
+  border-color: var(--tp-line) !important;
+  color: var(--tp-ink) !important;
+}
+body:has(.app-header):has(.dash-nav) main .pc-card :is(b,p,label,span) {
+  color: var(--tp-ink) !important;
+  -webkit-text-fill-color: var(--tp-ink) !important;
+}
+body:has(.app-header):has(.dash-nav) main .pc-card .pc-meta span,
+body:has(.app-header):has(.dash-nav) main .pc-card .mac-form label {
+  color: var(--tp-muted) !important;
+  -webkit-text-fill-color: var(--tp-muted) !important;
+}
+body:has(.app-header):has(.dash-nav) main .room-nav a small {
+  color: var(--tp-muted) !important;
+  -webkit-text-fill-color: var(--tp-muted) !important;
+  opacity: 1 !important;
+}
+body:has(.app-header):has(.dash-nav) main .pc-card .pc-status { -webkit-text-fill-color: currentColor !important; }
+body:has(.app-header):has(.dash-nav) main .pc-card .pc-status {
+  background: #edf1f6 !important;
+  color: #43536b !important;
+  -webkit-text-fill-color: #43536b !important;
+}
+body:has(.app-header):has(.dash-nav) main .pc-card[data-status="Online"] .pc-status {
+  background: #e5f5ec !important; color: #17683b !important; -webkit-text-fill-color: #17683b !important;
+}
+body:has(.app-header):has(.dash-nav) main .pc-card[data-status="Offline"] .pc-status {
+  background: #fff2dc !important; color: #825000 !important; -webkit-text-fill-color: #825000 !important;
+}
+body:has(.app-header):has(.dash-nav) main .pc-card[data-status="Reachable - agent not installed"] .pc-status {
+  background: #eaf2ff !important; color: #244c86 !important; -webkit-text-fill-color: #244c86 !important;
+}
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) main .pc-card .pc-status {
+  background: #2b3c52 !important; color: #d3deeb !important; -webkit-text-fill-color: #d3deeb !important;
+}
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) main .pc-card[data-status="Online"] .pc-status {
+  background: #153e2e !important; color: #8fe0b5 !important; -webkit-text-fill-color: #8fe0b5 !important;
+}
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) main .pc-card[data-status="Offline"] .pc-status {
+  background: #45371f !important; color: #ffda91 !important; -webkit-text-fill-color: #ffda91 !important;
+}
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) main .pc-card[data-status="Reachable - agent not installed"] .pc-status {
+  background: #1e3554 !important; color: #b2ccff !important; -webkit-text-fill-color: #b2ccff !important;
+}
+body:has(.app-header):has(.dash-nav) main .pc-card button:disabled {
+  opacity: 1 !important;
+  background: #edf1f6 !important;
+  border-color: #cbd4df !important;
+  color: #536174 !important;
+  -webkit-text-fill-color: #536174 !important;
+}
+html[data-theme="dark"] body:has(.app-header):has(.dash-nav) main .pc-card button:disabled {
+  background: #2b3c52 !important;
+  border-color: #52657d !important;
+  color: #d3deeb !important;
+  -webkit-text-fill-color: #d3deeb !important;
+}
+
+/* Give the full maintenance request table the workspace width. Its 10 columns
+   then scroll inside the table wrapper on small screens instead of collapsing
+   into a narrow neighboring dashboard column. */
+body:has(.app-header):has(.dash-nav) main #maintenance { grid-column: 1 / -1 !important; min-width: 0 !important; }
+body:has(.app-header):has(.dash-nav) main #maintenance .user-table-wrap { max-width: 100%; overflow: auto; scrollbar-width: thin; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table { min-width: 1455px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th { white-space: nowrap; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(1) { min-width: 165px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(2) { min-width: 125px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(3) { min-width: 85px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(4) { min-width: 160px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(5) { min-width: 130px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(6) { min-width: 120px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(7) { min-width: 280px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(8) { min-width: 150px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(9) { min-width: 100px; }
+body:has(.app-header):has(.dash-nav) main #maintenance .maintenance-table th:nth-child(10) { min-width: 140px; }
+
+
+/* Keep dialogs above the fixed app header and navigation. */
+.pc-modal { z-index: 1000 !important; }

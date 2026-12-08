@@ -522,10 +522,10 @@ body.login-intro .login-box {
 
 .login-back {
     color: #fff !important;
-    background: #176b87 !important;
-    border-color: #176b87 !important;
+    background: #071426 !important;
+    border-color: #29445f !important;
     border-radius: 8px !important;
     backdrop-filter: none;
 }
 
-body .login-back:hover { color: #fff !important; background: #145a70 !important; border-color: #145a70 !important; }
+body .login-back:hover { color: #fff !important; background: #10243a !important; border-color: #176b87 !important; }

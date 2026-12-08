@@ -25,3 +25,7 @@ server_host.txt
 
 # Local tooling artifacts
 node.msi
+
+# Local LAN agent enrollment secret and TLS identity
+PythonProject/lan_agent_config.json
+PythonProject/tls/

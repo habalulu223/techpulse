@@ -134,18 +134,56 @@ main .gateway-selector { display: flex; align-items: flex-end; flex-wrap: wrap; 
 .gateway-selector .gateway-field { min-width: min(100%, 280px); }
 .gateway-selector select { width: 100%; min-height: 44px; border: 1px solid var(--tp-line); border-radius: 8px; }
 .gateway-selector > button { min-height: 44px; }
-.status-chart-grid > div { padding: 12px; border: 1px solid var(--tp-line); border-radius: 9px; background: var(--tp-surface); }
+.status-chart-grid > div { padding: 12px 14px; border: 0; border-radius: 9px; background: var(--tp-surface); }
 .status-chart-label { color: var(--tp-ink) !important; font-size: 15px; font-weight: 650; }
 .status-chart-label b { color: var(--tp-ink) !important; font-size: 20px; }
 .status-chart-track { height: 11px; background: var(--tp-line); }
 .gateway-discovery .muted, .gateway-settings .muted { color: var(--tp-muted) !important; }
 .gateway-pc-select { color: var(--tp-ink) !important; }
 .empty-state { margin: 14px 0 0; padding: 14px 16px; border: 1px dashed var(--tp-line); border-radius: 9px; color: var(--tp-muted); }
-html[data-theme="dark"] .status-chart-grid > div { background: #18273c; }
 html[data-theme="dark"] .room-nav a:hover, html[data-theme="dark"] .room-nav a.active { background: #1b2c42; }
 @media (max-width: 520px) {
   .status-chart-heading { align-items: flex-start; flex-direction: column; }
   .gateway-selector .gateway-field, .gateway-selector > button { width: 100%; flex-basis: 100%; }
   .gateway-settings, .gateway-discovery { padding: 16px !important; }
   .room-nav a { min-width: 115px; }
+}
+
+/* PC Lab cards keep their contrast across the app's selectable themes. */
+.pc-view-tabs a { color: #344256 !important; background: #fff; }
+.pc-view-tabs a[aria-current="page"] { color: #fff !important; background: #315d91; border-color: #315d91; }
+.pc-search input, .pc-search select { min-width: 0; background: #fff !important; color: #243143 !important; border: 1px solid #cbd4df !important; }
+.pc-search input::placeholder { color: #718096 !important; }
+.pc-search label { color: #344256; font-weight: 600; }
+.pc-card { display: grid; gap: 14px; padding: 18px; border: 1px solid #d7dee8; border-radius: 12px; background: #fff !important; color: #202a37 !important; box-shadow: 0 4px 16px rgba(25,42,70,.07); }
+.pc-card:hover { transform: translateY(-1px); border-color: #b8c6d8; background: #fff !important; }
+.pc-card b, .pc-card p, .pc-card label, .pc-card span { color: #263244; }
+.pc-card-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.pc-card-heading > b { overflow-wrap: anywhere; font-size: 1.08rem; }
+.pc-status { padding: 4px 9px; border-radius: 99px; background: #edf1f6; color: #44536a !important; font-size: .78rem; font-weight: 700; }
+.pc-card[data-status="Online"] .pc-status { background: #e5f5ec; color: #17683b !important; }
+.pc-card[data-status="Offline"] .pc-status { background: #fff2dc; color: #825000 !important; }
+.pc-card[data-status="Reachable - agent not installed"] .pc-status { background: #eaf2ff; color: #244c86 !important; }
+.pc-meta { display: grid; gap: 5px; color: #556478; font-size: .9rem; overflow-wrap: anywhere; }
+.pc-meta span { color: #556478 !important; }
+.pc-controls { display: flex; flex-wrap: wrap; gap: 7px; }
+.pc-controls form { display: inline-flex; margin: 0; }
+.pc-controls button, .mac-form button { min-height: 38px; padding: 7px 11px; }
+.pc-controls button:disabled { cursor: not-allowed; opacity: .48; transform: none; box-shadow: none; }
+.pc-card .mac-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin: 0; padding-top: 12px; border-top: 1px solid #e7ebf0; }
+.mac-form label { display: grid; flex: 1 1 180px; gap: 5px; color: #45546a !important; font-size: .82rem; }
+.mac-form input { width: 100%; min-width: 0; background: #fff !important; color: #202a37 !important; border: 1px solid #cbd4df !important; }
+.error-filter-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin: 14px 0; }
+.error-filter-row label { display: grid; gap: 4px; color: #45546a; font-size: .85rem; }
+.error-filter-row select { min-width: 145px; background: #fff; color: #202a37; }
+.error-table-scroll { max-width: 100%; overflow: auto; border: 1px solid #dfe5ed; border-radius: 9px; }
+.error-table { width: 100%; min-width: 900px; border-collapse: collapse; }
+.error-table th, .error-table td { max-width: 420px; padding: 10px; border-bottom: 1px solid #e5e9ef; color: #273446; text-align: left; vertical-align: top; }
+.error-table th { position: sticky; top: 0; background: #f3f6f9; color: #4a5a70; }
+.pc-error-card { background: #fff !important; color: #202a37 !important; }
+@media (max-width: 520px) {
+  .pc-controls > *, .pc-controls form { flex: 1 1 105px; }
+  .pc-controls button { width: 100%; }
+  .pc-search { flex-wrap: wrap; }
+  .pc-search label, .pc-search select { flex: 1 1 100%; }
 }
