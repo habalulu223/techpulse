@@ -3,17 +3,6 @@
 {% block document_title %}{{ dashboard_title }} · TechPulse{% endblock %}
 
 {% block content %}
-<section class="page-intro">
-  <div>
-    <p class="eyebrow">{{ dashboard_role }} workspace</p>
-    <h2>Dashboard overview</h2>
-    <p>Equipment status, requests that need attention, and recent activity.</p>
-  </div>
-  <a class="button" href="{{ url_for('equipment_dashboard' if can_manage_equipment else 'borrower_dashboard') }}">
-    <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Open workspace
-  </a>
-</section>
-
 <section class="summary-grid" aria-label="Equipment and operations summary">
   {% for metric in summary_metrics %}
     {% if metric.url %}<a class="summary-card summary-card--{{ metric.tone|default('neutral') }}" href="{{ metric.url }}">

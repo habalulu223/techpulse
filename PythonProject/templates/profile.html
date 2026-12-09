@@ -12,8 +12,6 @@
 {% set header_subtitle = 'Manage your account photo, cover, and security.' %}
 {% include '_app_header.html' %}
 <main class="profile-main">
-<h1>My profile</h1>
-<p class="subtitle">Manage your account photo, cover, and security.</p>
 {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="flash {{ category }}" role="status">{{ message }}</div>{% endfor %}{% endwith %}
 
 <div class="profile-hero">
