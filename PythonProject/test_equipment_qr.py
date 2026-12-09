@@ -42,6 +42,7 @@ from app import (  # noqa: E402
     CommunityEquipmentStatusHistory,
     CommunityLaboratory,
     CommunityBorrowing,
+    CommunityBorrowingStudentDetails,
     CommunityBorrowingItem,
     CommunityMaintenanceRequest,
     PC,
@@ -185,7 +186,8 @@ def test_qr_request_is_pending_deduplicated_and_not_maintenance(client, make_equ
     assert b'BR-' in confirmation.data
 
     with app.app_context():
-        borrowing = CommunityBorrowing.query.filter_by(submission_key=old_key).one()
+        borrowing = CommunityBorrowingStudentDetails.query.filter_by(
+            submission_key=old_key).one().borrowing
         assert borrowing.borrowing_status == 'Pending'
         assert borrowing.student_name == 'Avery Student'
         assert borrowing.student_program == 'Computer Science'
@@ -208,7 +210,8 @@ def test_qr_request_is_pending_deduplicated_and_not_maintenance(client, make_equ
     })
     assert replay.status_code == 303
     with app.app_context():
-        assert CommunityBorrowing.query.filter_by(submission_key=old_key).count() == 1
+        assert CommunityBorrowingStudentDetails.query.filter_by(
+            submission_key=old_key).count() == 1
         assert db.session.get(CommunityBorrowing, borrowing_id) is not None
 
 
@@ -254,6 +257,17 @@ def test_qr_pending_requests_require_staff_approval_and_return_inspection(client
     unauthorized.post(f'/community/borrowing/{second_id}/review', data={'decision': 'approve'})
     with app.app_context():
         assert db.session.get(CommunityBorrowing, second_id).borrowing_status == 'Declined'
+
+    # Staff cannot check in an item until the borrower submits a return
+    # request; this prevents a premature check-in while the student still has
+    # the equipment.
+    premature = client.post(f'/community/return/{borrowed_line_id}', data={
+        'condition_status': 'Good', 'remarks': 'Too early.'})
+    assert premature.status_code == 302
+    with app.app_context():
+        assert db.session.get(CommunityBorrowing, first_id).borrowing_status == 'Borrowed'
+        db.session.get(CommunityBorrowing, first_id).borrowing_status = 'Return Requested'
+        db.session.commit()
 
     checked_in = client.post(f'/community/return/{borrowed_line_id}', data={
         'condition_status': 'Good', 'remarks': 'Returned in good condition.'})
@@ -309,7 +323,8 @@ def test_qr_scan_rejects_missing_csrf_past_dates_and_unavailable_equipment(clien
     past_date = client.post(f'/mobile/equipment/{qr_value}', data=fields)
     assert past_date.status_code == 400
     with app.app_context():
-        assert CommunityBorrowing.query.filter_by(submission_key=key).first() is None
+        assert CommunityBorrowingStudentDetails.query.filter_by(
+            submission_key=key).first() is None
         unavailable_status = CommunityEquipmentStatus.query.filter_by(status_name='Borrowed').one()
         actor = app_module.get_qr_scan_requester()
         db.session.add(CommunityEquipmentStatusHistory(
@@ -320,7 +335,8 @@ def test_qr_scan_rejects_missing_csrf_past_dates_and_unavailable_equipment(clien
     unavailable = client.post(f'/mobile/equipment/{qr_value}', data=fields)
     assert unavailable.status_code == 409
     with app.app_context():
-        assert CommunityBorrowing.query.filter_by(submission_key=key).first() is None
+        assert CommunityBorrowingStudentDetails.query.filter_by(
+            submission_key=key).first() is None
 
 
 def test_qr_api_uses_scanned_equipment_instead_of_submitted_qr_value(client, make_equipment, app):
@@ -341,7 +357,8 @@ def test_qr_api_uses_scanned_equipment_instead_of_submitted_qr_value(client, mak
     })
     assert response.status_code == 201
     with app.app_context():
-        borrowing = CommunityBorrowing.query.filter_by(submission_key=values['submission_key']).one()
+        borrowing = CommunityBorrowingStudentDetails.query.filter_by(
+            submission_key=values['submission_key']).one().borrowing
         assert borrowing.items[0].equipment_id == equipment_id
         assert borrowing.items[0].equipment_id != other_equipment_id
 

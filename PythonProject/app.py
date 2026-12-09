@@ -492,8 +492,13 @@ class User(UserMixin, db.Model):
 
     @property
     def is_management(self):
-        """Approval and return-verification capability, now held by the IT technician role."""
+        """Staff who may approve borrowing and verify a returned item."""
         return bool(self.is_admin or self.role in {"dean", "it_technician", "laboratory_custodian"})
+
+    @property
+    def can_perform_maintenance(self):
+        """Only IT technicians (and administrators) may record repair work."""
+        return bool(self.is_admin or self.role == "it_technician")
 
 
 def upsert_auth_credentials(user):
@@ -906,13 +911,51 @@ class CommunityBorrowing(db.Model):
     actual_return_date = db.Column(db.DateTime)
     borrowing_status = db.Column(db.String(40), nullable=False, default='Borrowed', server_default='Borrowed')
     purpose = db.Column(db.Text)
-    student_name = db.Column(db.String(200))
-    student_program = db.Column(db.String(160))
-    student_year = db.Column(db.String(40))
-    submission_key = db.Column(db.String(64), unique=True)
     review_reason = db.Column(db.Text)
     borrower = db.relationship('CommunityUser', foreign_keys=[borrower_id])
     approver = db.relationship('CommunityUser', foreign_keys=[approved_by])
+    student_details = db.relationship(
+        'CommunityBorrowingStudentDetails', back_populates='borrowing',
+        uselist=False, cascade='all, delete-orphan')
+
+    # Compatibility accessors keep existing templates and API serializers
+    # readable while the values now live in their dedicated table.
+    @property
+    def student_name(self):
+        return self.student_details.full_name if self.student_details else None
+
+    @property
+    def student_program(self):
+        return self.student_details.program if self.student_details else None
+
+    @property
+    def student_year(self):
+        return self.student_details.year_level if self.student_details else None
+
+    @property
+    def submission_key(self):
+        return self.student_details.submission_key if self.student_details else None
+
+
+class CommunityBorrowingStudentDetails(db.Model):
+    """Optional public-student details for a borrowing request.
+
+    Authenticated users are represented by ``borrower_id``. QR submissions do
+    not have an account, so their supplied name/program/year and idempotency
+    token belong in this separate one-to-one record instead of the borrowing
+    transaction or the users table.
+    """
+    __bind_key__ = 'community'
+    __tablename__ = 'borrowing_student_details'
+    detail_id = db.Column(db.Integer, primary_key=True)
+    borrowing_id = db.Column(
+        db.Integer, db.ForeignKey('borrowings.borrowing_id'),
+        nullable=False, unique=True, index=True)
+    full_name = db.Column(db.String(200), nullable=False)
+    program = db.Column(db.String(160), nullable=False)
+    year_level = db.Column(db.String(40), nullable=False)
+    submission_key = db.Column(db.String(64), unique=True, nullable=True)
+    borrowing = db.relationship('CommunityBorrowing', back_populates='student_details')
 
 
 class CommunityBorrowingItem(db.Model):
@@ -1181,7 +1224,9 @@ def current_staff_or_redirect():
 
 
 def can_view_student_maintenance(user):
-    return bool(user and (user.is_admin or user.role in {'it_technician', 'laboratory_custodian'}))
+    return bool(user and (user.is_admin or user.role in {
+        'dean', 'it_technician', 'laboratory_custodian'
+    }))
 
 
 @app.template_global()
@@ -1191,13 +1236,9 @@ def new_student_maintenance_count():
 
 @app.template_global()
 def pending_borrowing_count():
-    query = CommunityBorrowing.query.filter_by(borrowing_status='Pending')
-    if not current_user.is_admin:
-        query = query.filter(db.or_(
-            CommunityBorrowing.student_name.isnot(None),
-            ~CommunityBorrowing.items.any(
-                CommunityBorrowingItem.equipment.has(CommunityEquipment.owner_user_id.isnot(None)))))
-    return query.count()
+    # All equipment-management roles share the approval queue, including
+    # borrowing requests for instructor-owned equipment.
+    return CommunityBorrowing.query.filter_by(borrowing_status='Pending').count()
 
 
 @app.template_global()
@@ -1634,16 +1675,12 @@ def review_borrowing_request(borrowing, decision, account, reason=None):
     if not borrowing or borrowing.borrowing_status != 'Pending' or decision not in {'approve', 'decline'}:
         return 'invalid', 'This request is no longer pending.'
     identity = ensure_community_user(account)
-    owned_equipment = [line.equipment for line in borrowing.items]
-    has_instructor_owned_item = any(item.owner_user_id is not None for item in owned_equipment)
-    is_owner_instructor = (account.role == 'instructor' and owned_equipment
-                           and all(item.owner_user_id == identity.user_id for item in owned_equipment))
-    if borrowing.student_name:
-        can_review = account.is_admin or account.is_management
-    else:
-        can_review = account.is_admin or (is_owner_instructor if has_instructor_owned_item else account.is_management)
+    # Borrowing approval is a staff responsibility for every catalog item,
+    # including equipment listed by an instructor. The instructor owner may
+    # monitor requests for their item but cannot approve their own loan.
+    can_review = bool(account.is_admin or account.is_management)
     if not can_review:
-        return 'forbidden', 'Only the instructor who owns these items can approve or decline this request.'
+        return 'forbidden', 'Only the administrator, Asset Head, IT technician, or laboratory custodian can approve or decline this request.'
     if decision == 'decline':
         reason = str(reason or '').strip()
         if not reason or len(reason) > 1000:
@@ -1760,8 +1797,10 @@ def create_public_qr_borrow_request(qr_value, values, submission_key):
     qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
     if not qr or not qr.equipment:
         return None, None, 'This equipment QR code is unknown or has been deactivated.', 404
-    existing = CommunityBorrowing.query.filter_by(submission_key=submission_key).first()
-    if existing:
+    existing_details = CommunityBorrowingStudentDetails.query.filter_by(
+        submission_key=submission_key).first()
+    if existing_details:
+        existing = existing_details.borrowing
         if any(line.equipment_id == qr.equipment.equipment_id for line in existing.items):
             return existing, None, None, 200
         return None, None, 'This form token belongs to a different scanned item. Scan it again.', 400
@@ -1783,22 +1822,26 @@ def create_public_qr_borrow_request(qr_value, values, submission_key):
         expected_return_date=expected,
         borrowing_status='Pending',
         purpose=purpose,
-        student_name=full_name,
-        student_program=program,
-        student_year=year_level,
-        submission_key=submission_key,
     )
     db.session.add(borrowing)
     db.session.flush()
+    db.session.add(CommunityBorrowingStudentDetails(
+        borrowing_id=borrowing.borrowing_id,
+        full_name=full_name,
+        program=program,
+        year_level=year_level,
+        submission_key=submission_key,
+    ))
     db.session.add(CommunityBorrowingItem(
         borrowing_id=borrowing.borrowing_id, equipment_id=qr.equipment.equipment_id))
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        existing = CommunityBorrowing.query.filter_by(submission_key=submission_key).first()
-        if existing:
-            return existing, None, None, 200
+        existing_details = CommunityBorrowingStudentDetails.query.filter_by(
+            submission_key=submission_key).first()
+        if existing_details:
+            return existing_details.borrowing, None, None, 200
         raise
     return borrowing, qr, None, 201
 
@@ -1833,16 +1876,27 @@ def initialize_database():
         connection.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_maintenance_is_new ON maintenance_requests (is_new)')
         borrowing_columns = {row[1] for row in connection.exec_driver_sql('PRAGMA table_info(borrowings)').fetchall()}
         borrowing_additions = (
-            ('student_name', 'VARCHAR(200)'),
-            ('student_program', 'VARCHAR(160)'),
-            ('student_year', 'VARCHAR(40)'),
-            ('submission_key', 'VARCHAR(64)'),
+            # ``student_*`` and ``submission_key`` moved to the dedicated
+            # borrowing_student_details table. Keep only this legacy review
+            # column for installations that predate the normalized schema.
             ('review_reason', 'TEXT'),
         )
         for column, definition in borrowing_additions:
             if column not in borrowing_columns:
                 connection.exec_driver_sql(f'ALTER TABLE borrowings ADD COLUMN {column} {definition}')
-        connection.exec_driver_sql('CREATE UNIQUE INDEX IF NOT EXISTS uq_borrowings_submission_key ON borrowings (submission_key)')
+        legacy_student_columns = {
+            'student_name', 'student_program', 'student_year', 'submission_key'
+        }
+        if legacy_student_columns.issubset(borrowing_columns):
+            connection.exec_driver_sql('''
+                INSERT OR IGNORE INTO borrowing_student_details
+                    (borrowing_id, full_name, program, year_level, submission_key)
+                SELECT borrowing_id, student_name, student_program, student_year, submission_key
+                  FROM borrowings
+                 WHERE student_name IS NOT NULL
+                   AND student_program IS NOT NULL
+                   AND student_year IS NOT NULL
+            ''')
     ensure_pc_lan_ip_column()
     ensure_equipment_transaction_columns()
     ensure_user_role_columns()
@@ -3856,7 +3910,9 @@ def api_equipment_scan_submission():
     if not isinstance(values, dict):
         values = request.form
     submission_key = str(values.get('submission_key') or '').strip()
-    prior_request = CommunityBorrowing.query.filter_by(submission_key=submission_key).first() if submission_key else None
+    prior_details = CommunityBorrowingStudentDetails.query.filter_by(
+        submission_key=submission_key).first() if submission_key else None
+    prior_request = prior_details.borrowing if prior_details else None
     expected_key = str(session.get('student_scan_submission_key') or '')
     if not prior_request and (not expected_key or not secrets.compare_digest(expected_key, submission_key)):
         return jsonify({"ok": False, "error": "This form expired. Scan the equipment again and try again."}), 400
@@ -3901,7 +3957,9 @@ def mobile_equipment_link(qr_value):
     if request.method == 'POST':
         require_network_csrf()
         submission_key = str(request.form.get('submission_key', '')).strip()
-        prior_request = CommunityBorrowing.query.filter_by(submission_key=submission_key).first() if submission_key else None
+        prior_details = CommunityBorrowingStudentDetails.query.filter_by(
+            submission_key=submission_key).first() if submission_key else None
+        prior_request = prior_details.borrowing if prior_details else None
         expected_key = str(session.get('student_scan_submission_key') or '')
         if not prior_request and (not expected_key or not secrets.compare_digest(expected_key, submission_key)):
             borrowing = None
@@ -4489,9 +4547,11 @@ def landing():
 def index():
     if not current_user.is_authenticated:
         return render_template('landing.html', **landing_equipment_stats())
-    if (getattr(current_user, 'is_management', False)
+    # Keep the legacy system console reachable from the admin sidebar. Other
+    # roles use the role dashboard as their home page.
+    if (not current_user.is_admin and (getattr(current_user, 'is_management', False)
             or getattr(current_user, 'can_manage_equipment', False)
-            or getattr(current_user, 'can_borrow_equipment', False)):
+            or getattr(current_user, 'can_borrow_equipment', False))):
         return redirect(url_for('role_dashboard'))
 
     pcs = PC.query.all()
@@ -4720,15 +4780,11 @@ def equipment_dashboard():
             CommunityUser.first_name.ilike(term),
             CommunityUser.last_name.ilike(term),
             (CommunityUser.first_name + ' ' + CommunityUser.last_name).ilike(term),
-            CommunityBorrowing.student_name.ilike(term)))
+            CommunityBorrowing.student_details.has(
+                CommunityBorrowingStudentDetails.full_name.ilike(term))))
 
     if dashboard_view == 'approvals':
         pending_query = CommunityBorrowing.query.filter_by(borrowing_status='Pending')
-        if not current_user.is_admin:
-            pending_query = pending_query.filter(db.or_(
-                CommunityBorrowing.student_name.isnot(None),
-                ~CommunityBorrowing.items.any(
-                    CommunityBorrowingItem.equipment.has(CommunityEquipment.owner_user_id.isnot(None)))))
         pending_borrowings = by_borrower_name(pending_query).order_by(
             CommunityBorrowing.borrow_date.desc()).limit(200).all()
         active_borrowings = by_borrower_name(CommunityBorrowing.query.filter(
@@ -5365,14 +5421,18 @@ def community_inspect_return(borrowing_item_id):
         return redirect(url_for('index'))
     line = db.session.get(CommunityBorrowingItem, borrowing_item_id)
     condition = str(request.form.get('condition_status', '')).strip()
-    if not line or line.borrowing.borrowing_status not in {'Borrowed', 'Return Requested', 'Overdue'} or condition not in {'Good', 'Fair', 'Damaged', 'Poor'}:
-        flash('Choose an active borrowing item and valid return condition.', 'error')
+    if not line or line.borrowing.borrowing_status != 'Return Requested' or condition not in {'Good', 'Fair', 'Damaged', 'Poor'}:
+        flash('The borrower must submit a return request before staff can check in the item.', 'error')
         return redirect(url_for('equipment_dashboard'))
     identity = ensure_community_user(current_user._get_current_object())
     remarks = str(request.form.get('remarks', '')).strip() or None
     db.session.add(CommunityReturnInspection(borrowing_item_id=line.borrowing_item_id,
         inspected_by=identity.user_id, condition_status=condition, remarks=remarks))
     db.session.flush()
+    # Condition and operational status are separate fields, but both must
+    # reflect the inspection so the next equipment view cannot show stale
+    # "Good" after a Poor/Damaged return.
+    line.equipment.condition_status = condition
     next_status = 'Available' if condition in {'Good', 'Fair'} else 'Under Maintenance'
     change_community_equipment_status(line.equipment, next_status, current_user._get_current_object(), f'Returned {condition.lower()}: {remarks or "inspection complete"}')
     if all(borrowing_line.inspections for borrowing_line in line.borrowing.items):
@@ -5391,7 +5451,7 @@ def community_inspect_return(borrowing_item_id):
 def community_borrower_return_request(borrowing_item_id):
     line = db.session.get(CommunityBorrowingItem, borrowing_item_id)
     identity = ensure_community_user(current_user._get_current_object())
-    if not current_user.can_borrow_equipment or not line or line.borrowing.borrower_id != identity.user_id or line.borrowing.borrowing_status != 'Borrowed':
+    if not current_user.can_borrow_equipment or not line or line.borrowing.borrower_id != identity.user_id or line.borrowing.borrowing_status not in {'Borrowed', 'Overdue'}:
         flash('An active borrowing record could not be found.', 'error')
         return redirect(url_for('borrower_dashboard'))
     line.borrowing.borrowing_status = 'Return Requested'
@@ -5402,7 +5462,7 @@ def community_borrower_return_request(borrowing_item_id):
                 reference_type='borrowings', reference_id=line.borrowing.borrowing_id)
     community_audit('Requested return inspection', 'borrowings', line.borrowing.borrowing_id)
     db.session.commit()
-    flash('Return request sent. An IT technician must inspect and check in the equipment.', 'success')
+    flash('Return request sent. Authorized staff must inspect and check in the equipment.', 'success')
     return redirect(url_for('borrower_dashboard'))
 
 
@@ -5458,6 +5518,17 @@ def community_request_maintenance(equipment_id):
     if not item or not description or not db.session.get(CommunityMaintenancePriority, priority_id):
         flash('Equipment, request description, and priority are required.', 'error')
         return redirect(url_for('equipment_dashboard'))
+    latest = CommunityEquipmentStatusHistory.query.filter_by(equipment_id=item.equipment_id).order_by(
+        CommunityEquipmentStatusHistory.changed_at.desc(),
+        CommunityEquipmentStatusHistory.status_history_id.desc()).first()
+    if latest and latest.status.status_name == 'Under Maintenance':
+        flash('This equipment is already under maintenance.', 'error')
+        return redirect(url_for('equipment_dashboard', view='maintenance'))
+    open_request = CommunityMaintenanceRequest.query.filter_by(equipment_id=item.equipment_id).filter(
+        CommunityMaintenanceRequest.request_status.in_(['Pending', 'In Progress'])).first()
+    if open_request:
+        flash('This equipment already has an open maintenance request.', 'error')
+        return redirect(url_for('equipment_dashboard', view='maintenance'))
     due = None
     try: due = datetime.strptime(request.form.get('due_date', ''), '%Y-%m-%d').date()
     except ValueError: pass
@@ -5555,7 +5626,7 @@ def community_edit_maintenance_request(request_id):
 @app.route('/community/maintenance/schedule/<int:schedule_id>/complete', methods=['POST'])
 @login_required
 def community_complete_schedule(schedule_id):
-    if not current_user.can_manage_equipment: return redirect(url_for('index'))
+    if not current_user.can_perform_maintenance: return redirect(url_for('index'))
     schedule = db.session.get(CommunityMaintenanceSchedule, schedule_id)
     if not schedule or schedule.schedule_status != 'Scheduled':
         flash('That maintenance schedule is no longer active.', 'error')
@@ -5585,7 +5656,7 @@ def community_complete_schedule(schedule_id):
 @app.route('/community/maintenance/record/<int:equipment_id>', methods=['POST'])
 @login_required
 def community_record_maintenance(equipment_id):
-    if not current_user.can_manage_equipment: return redirect(url_for('index'))
+    if not current_user.can_perform_maintenance: return redirect(url_for('index'))
     item = db.session.get(CommunityEquipment, equipment_id)
     work = str(request.form.get('work_description', '')).strip()
     if not item or not work:
