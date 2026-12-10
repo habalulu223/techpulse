@@ -83,7 +83,10 @@ assets_dir = os.path.join(basedir, 'assets')
 configured_data_dir = os.getenv('PYPONDO_DATA_DIR', '').strip()
 configured_main_db = os.getenv('PYPONDO_DB_PATH', '').strip()
 configured_community_db = os.getenv('PYPONDO_COMMUNITY_DB_PATH', '').strip()
-default_db_path = os.path.join(os.path.abspath(configured_data_dir), 'pccafe.db') if configured_data_dir else os.path.join(basedir, 'pccafe.db')
+instance_dir = os.path.join(basedir, 'instance')
+default_db_path = os.path.join(os.path.abspath(configured_data_dir), 'pccafe.db') if configured_data_dir else os.path.join(instance_dir, 'pccafe.db')
+if not configured_data_dir and not os.path.isfile(default_db_path) and os.path.isfile(os.path.join(basedir, 'pccafe.db')):
+    default_db_path = os.path.join(basedir, 'pccafe.db')
 database_path = os.path.abspath(configured_main_db or default_db_path)
 if configured_community_db:
     default_community_db = configured_community_db
@@ -92,7 +95,9 @@ elif configured_data_dir:
 elif configured_main_db:
     default_community_db = os.path.join(os.path.dirname(database_path), 'community_equipment.db')
 else:
-    default_community_db = os.path.join(basedir, 'instance', 'community_equipment.db')
+    default_community_db = os.path.join(instance_dir, 'community_equipment.db')
+    if not os.path.isfile(default_community_db) and os.path.isfile(os.path.join(basedir, 'community_equipment.db')):
+        default_community_db = os.path.join(basedir, 'community_equipment.db')
 community_db_path = os.path.abspath(default_community_db)
 # Credential store: usernames, password hashes, emails, and Google identities live
 # in their own database file so sign-in does not depend on the cafe database.
@@ -104,7 +109,9 @@ elif configured_data_dir:
 elif configured_main_db:
     auth_db_path = os.path.join(os.path.dirname(database_path), 'auth.db')
 else:
-    auth_db_path = os.path.join(basedir, 'auth.db')
+    auth_db_path = os.path.join(instance_dir, 'auth.db')
+    if not os.path.isfile(auth_db_path) and os.path.isfile(os.path.join(basedir, 'auth.db')):
+        auth_db_path = os.path.join(basedir, 'auth.db')
 auth_db_path = os.path.abspath(auth_db_path)
 os.makedirs(os.path.dirname(database_path), exist_ok=True)
 os.makedirs(os.path.dirname(community_db_path), exist_ok=True)
@@ -499,6 +506,11 @@ class User(UserMixin, db.Model):
     def can_perform_maintenance(self):
         """Only IT technicians (and administrators) may record repair work."""
         return bool(self.is_admin or self.role == "it_technician")
+
+    @property
+    def can_manage_maintenance_schedules(self):
+        """Only laboratory custodians may create or manage maintenance schedules."""
+        return self.role == "laboratory_custodian"
 
 
 def upsert_auth_credentials(user):
@@ -3715,6 +3727,10 @@ def handle_server_error(error):
     if _wants_json_error():
         return jsonify({'ok': False, 'error': 'The server could not complete the request.'}), 500
     # Do not echo exception text to the client; it is in the server log above.
+    if request.path == '/borrower':
+        return render_template('error.html', code=500,
+            title='Equipment dashboard unavailable',
+            message='Your equipment dashboard could not load. Please try again; the issue has been recorded for the equipment team.'), 500
     return render_template('error.html', code=500,
         title='Something went wrong',
         message='The server hit an unexpected problem. The details were recorded in the '
@@ -4736,6 +4752,22 @@ def status_badge_class(status_name):
     return 'status-neutral'
 
 
+@app.template_filter('system_error_summary')
+def system_error_summary(error):
+    """Return the first log line with the final exception type and message."""
+    message = str(getattr(error, 'message', '') or 'Application error').strip().splitlines()[0]
+    error_traceback = str(getattr(error, 'traceback', '') or '')
+    exception_lines = [
+        line.strip() for line in error_traceback.splitlines()
+        if re.match(r'^[\w.]+(?:Error|Exception|Failure)(?::|$)', line.strip())
+    ]
+    if exception_lines:
+        exception = exception_lines[-1]
+        if exception not in message:
+            message = f'{message} – {exception}'
+    return message
+
+
 @app.route('/equipment')
 @login_required
 def equipment_dashboard():
@@ -4820,6 +4852,7 @@ def equipment_dashboard():
     maintenance_total = CommunityMaintenanceRequest.query.count() if dashboard_view == 'approvals' else 0
     requests = []
     schedules = []
+    technicians = []
     maintenance_records = []
     if dashboard_view == 'maintenance':
         maintenance_query = CommunityMaintenanceRequest.query
@@ -4854,8 +4887,21 @@ def equipment_dashboard():
             CommunityMaintenanceRequest.is_new.desc(),
             CommunityMaintenanceRequest.requested_at.desc(),
             CommunityMaintenanceRequest.request_id.desc()).all()
-        schedules = CommunityMaintenanceSchedule.query.filter_by(schedule_status='Scheduled').order_by(
-            CommunityMaintenanceSchedule.schedule_date).limit(100).all()
+        if current_user.can_manage_maintenance_schedules:
+            schedules = CommunityMaintenanceSchedule.query.filter(
+                CommunityMaintenanceSchedule.schedule_status.in_(['Scheduled', 'Completed'])
+            ).order_by(CommunityMaintenanceSchedule.schedule_date.desc()).limit(100).all()
+            technicians = CommunityUser.query.join(
+                CommunityRole, CommunityRole.role_id == CommunityUser.role_id
+            ).filter(
+                CommunityRole.role_name == 'it_technician',
+                CommunityUser.account_status == 'Active'
+            ).order_by(CommunityUser.first_name, CommunityUser.last_name).all()
+        elif current_user.role == 'it_technician':
+            schedules = CommunityMaintenanceSchedule.query.filter(
+                CommunityMaintenanceSchedule.assigned_to == identity.user_id,
+                CommunityMaintenanceSchedule.schedule_status.in_(['Scheduled', 'Completed'])
+            ).order_by(CommunityMaintenanceSchedule.schedule_date.desc()).limit(100).all()
         maintenance_records = CommunityMaintenanceRecord.query.order_by(
             CommunityMaintenanceRecord.maintenance_date.desc()).limit(40).all()
     elif dashboard_view == 'catalogs':
@@ -4891,6 +4937,7 @@ def equipment_dashboard():
         maintenance_from_date=request.args.get('from_date', ''), maintenance_to_date=request.args.get('to_date', ''),
         borrowing_history=borrowing_history, return_inspections=return_inspections,
         community_users=community_users, maintenance_records=maintenance_records,
+        technicians=technicians,
         notifications=notifications, audit_logs=audit_logs,
         history=history, scan_submissions=scan_submissions,
         equipment_status=equipment_status, is_manager=True, role=current_user.role,
@@ -5139,7 +5186,7 @@ def borrower_dashboard():
     identity = ensure_community_user(current_user._get_current_object())
     # Only the latest status event determines whether an asset can be requested.
     visible_equipment = borrower_visible_equipment_query()
-    equipment_total = (visible_equipment.filter_by(owner_user_id=identity.user_id).count()
+    equipment_total = (visible_equipment.filter(CommunityEquipment.owner_user_id == identity.user_id).count()
                        if instructor_mode and dashboard_view == 'instructor_items'
                        else visible_equipment.count())
     equipment_page = None
@@ -5149,7 +5196,7 @@ def borrower_dashboard():
             page=max(1, request.args.get('page', 1, type=int)), per_page=24, error_out=False)
         catalog_items = equipment_page.items
     elif instructor_mode and dashboard_view == 'instructor_items':
-        equipment_page = visible_equipment.filter_by(owner_user_id=identity.user_id).order_by(
+        equipment_page = visible_equipment.filter(CommunityEquipment.owner_user_id == identity.user_id).order_by(
             CommunityEquipment.equipment_name).paginate(
                 page=max(1, request.args.get('page', 1, type=int)), per_page=24, error_out=False)
         catalog_items = equipment_page.items
@@ -5220,7 +5267,10 @@ def borrower_visible_equipment_query():
 @app.route('/community/equipment', methods=['POST'])
 @login_required
 def community_add_equipment():
-    if not current_staff_or_redirect(): return redirect(url_for('equipment_dashboard'))
+    if current_user.role != 'laboratory_custodian':
+        abort(403, description="You don't have permission to add equipment.")
+    if not current_staff_or_redirect():
+        abort(403, description="You don't have permission to register equipment.")
     code = str(request.form.get('equipment_code', '')).strip().upper()
     name = str(request.form.get('equipment_name', '')).strip()
     category_name = str(request.form.get('category', '')).strip() or 'General Equipment'
@@ -5631,16 +5681,31 @@ def view_student_maintenance_request(request_id):
 @app.route('/community/maintenance/schedule/<int:equipment_id>', methods=['POST'])
 @login_required
 def community_schedule_maintenance(equipment_id):
-    if not current_user.can_manage_equipment: return redirect(url_for('index'))
+    if not current_user.can_manage_maintenance_schedules:
+        abort(403, description='Only laboratory custodians can create maintenance schedules.')
     item = db.session.get(CommunityEquipment, equipment_id)
     try: schedule_date = datetime.strptime(request.form.get('schedule_date', ''), '%Y-%m-%d').date()
     except ValueError: schedule_date = None
     if not item or not schedule_date:
         flash('Equipment and a valid schedule date are required.', 'error')
-        return redirect(url_for('equipment_dashboard'))
+        return redirect(url_for('equipment_dashboard', view='maintenance'))
+    try:
+        assigned_to = int(request.form.get('assigned_to', ''))
+    except (TypeError, ValueError):
+        assigned_to = None
+    technician = CommunityUser.query.join(
+        CommunityRole, CommunityRole.role_id == CommunityUser.role_id
+    ).filter(
+        CommunityUser.user_id == assigned_to,
+        CommunityUser.account_status == 'Active',
+        CommunityRole.role_name == 'it_technician'
+    ).first() if assigned_to else None
+    if technician is None:
+        flash('Assign this schedule to an active IT technician.', 'error')
+        return redirect(url_for('equipment_dashboard', view='maintenance'))
     days = request.form.get('frequency_days', type=int)
     task = CommunityMaintenanceSchedule(equipment_id=item.equipment_id,
-        assigned_to=ensure_community_user(current_user._get_current_object()).user_id,
+        assigned_to=technician.user_id,
         maintenance_type=str(request.form.get('maintenance_type', 'Inspection')).strip() or 'Inspection',
         schedule_date=schedule_date, frequency_days=days if days and days > 0 else None,
         description=str(request.form.get('description', '')).strip() or None)
@@ -5648,7 +5713,7 @@ def community_schedule_maintenance(equipment_id):
     community_audit('Scheduled maintenance', 'maintenance_schedules', new_value=item.equipment_code)
     db.session.commit()
     flash('Maintenance schedule created.', 'success')
-    return redirect(url_for('equipment_dashboard'))
+    return redirect(url_for('equipment_dashboard', view='maintenance'))
 
 
 @app.route('/community/maintenance/request/<int:request_id>/edit', methods=['POST'])
@@ -5686,31 +5751,43 @@ def community_edit_maintenance_request(request_id):
 @app.route('/community/maintenance/schedule/<int:schedule_id>/complete', methods=['POST'])
 @login_required
 def community_complete_schedule(schedule_id):
-    if not current_user.can_perform_maintenance: return redirect(url_for('index'))
     schedule = db.session.get(CommunityMaintenanceSchedule, schedule_id)
     if not schedule or schedule.schedule_status != 'Scheduled':
         flash('That maintenance schedule is no longer active.', 'error')
-        return redirect(url_for('equipment_dashboard'))
-    today = datetime.now().date()
+        return redirect(url_for('equipment_dashboard', view='maintenance'))
     identity = ensure_community_user(current_user._get_current_object())
-    schedule.schedule_status = 'Completed'
-    work = CommunityMaintenanceRecord(equipment_id=schedule.equipment_id,
-        technician_id=identity.user_id, maintenance_type=schedule.maintenance_type,
-        work_description=schedule.description or f'Scheduled {schedule.maintenance_type.lower()} completed.',
-        action_taken='Completed from maintenance schedule.', maintenance_date=today, completion_date=today)
-    db.session.add(work)
-    change_community_equipment_status(schedule.equipment, 'Available', current_user._get_current_object(),
-        f'{schedule.maintenance_type} schedule completed')
-    if schedule.frequency_days:
-        next_date = max(schedule.schedule_date, today) + timedelta(days=schedule.frequency_days)
-        db.session.add(CommunityMaintenanceSchedule(equipment_id=schedule.equipment_id,
-            assigned_to=schedule.assigned_to or identity.user_id, maintenance_type=schedule.maintenance_type,
-            schedule_date=next_date, frequency_days=schedule.frequency_days,
-            description=schedule.description, schedule_status='Scheduled'))
-    community_audit('Completed maintenance schedule', 'maintenance_schedules', schedule.schedule_id)
-    db.session.commit()
-    flash('Schedule completed and maintenance history recorded.', 'success')
-    return redirect(url_for('equipment_dashboard'))
+    can_complete = current_user.can_manage_maintenance_schedules or (
+        current_user.role == 'it_technician' and identity and schedule.assigned_to == identity.user_id
+    )
+    if not can_complete:
+        abort(403, description='Only the assigned technician or a laboratory custodian can complete this schedule.')
+
+    today = datetime.now().date()
+    try:
+        schedule.schedule_status = 'Completed'
+        work = CommunityMaintenanceRecord(equipment_id=schedule.equipment_id,
+            technician_id=schedule.assigned_to or identity.user_id, maintenance_type=schedule.maintenance_type,
+            work_description=schedule.description or f'Scheduled {schedule.maintenance_type.lower()} completed.',
+            action_taken='Completed from maintenance schedule.', maintenance_date=today, completion_date=today)
+        db.session.add(work)
+        change_community_equipment_status(schedule.equipment, 'Available', current_user._get_current_object(),
+            f'{schedule.maintenance_type} schedule completed')
+        if schedule.frequency_days:
+            next_date = max(schedule.schedule_date, today) + timedelta(days=schedule.frequency_days)
+            db.session.add(CommunityMaintenanceSchedule(equipment_id=schedule.equipment_id,
+                assigned_to=schedule.assigned_to or identity.user_id, maintenance_type=schedule.maintenance_type,
+                schedule_date=next_date, frequency_days=schedule.frequency_days,
+                description=schedule.description, schedule_status='Scheduled'))
+        community_audit('Completed maintenance schedule', 'maintenance_schedules', schedule.schedule_id)
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        app.logger.exception('Could not complete maintenance schedule %s', schedule_id)
+        flash(f'Could not complete this schedule: {exc}', 'error')
+        return redirect(url_for('equipment_dashboard', view='maintenance'))
+
+    flash('Maintenance completed.', 'success')
+    return redirect(url_for('equipment_dashboard', view='maintenance'))
 
 
 @app.route('/community/maintenance/record/<int:equipment_id>', methods=['POST'])
@@ -6308,7 +6385,10 @@ def download_equipment_report():
 @app.route('/equipment/add', methods=['POST'])
 @login_required
 def add_equipment():
-    if not current_staff_or_redirect(): return redirect(url_for('index'))
+    if current_user.role != 'laboratory_custodian':
+        abort(403, description="You don't have permission to add equipment.")
+    if not current_staff_or_redirect():
+        abort(403, description="You don't have permission to register equipment.")
     asset_tag = str(request.form.get('asset_tag', '')).strip().upper()
     name = str(request.form.get('name', '')).strip()
     if not asset_tag or not name:

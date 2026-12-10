@@ -38,3 +38,151 @@ html[data-theme="dark"] .meta, html[data-theme="dark"] .hint { color: #bdc9d8; }
 html[data-theme="dark"] .payload { background: #1b2a40; border-color: #34445c; color: #e7eef8; }
 html[data-theme="dark"] .link-preview { color: #e7eef8; }
 @media (max-width: 480px) { body { padding: 12px; } .qr-card { padding: 18px; } .copy-link-row { flex-wrap: wrap; } .link-preview, .copy-link-row button { width: 100%; } }
+
+.qr-card { width: min(100%, 560px); min-width: 0; }
+.qr-card .back-link {
+    display: flex;
+    width: max-content;
+    max-width: 100%;
+    align-items: center;
+    align-self: flex-start;
+    gap: 7px;
+    min-height: 38px;
+    margin: 0 auto 14px 0;
+    color: #24466f;
+    font-size: .9rem;
+    font-weight: 700;
+    text-decoration: none;
+}
+.qr-card .back-link:hover { text-decoration: underline; }
+.qr-card .meta {
+    display: grid;
+    width: min(100%, 400px);
+    max-width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    margin: 0 auto 14px;
+    text-align: left;
+}
+.qr-card .meta > div {
+    display: grid;
+    grid-template-columns: minmax(100px, 132px) minmax(0, 1fr);
+    gap: 12px;
+    padding: 7px 0;
+    border-bottom: 1px solid #e5ebf3;
+    text-align: left;
+}
+.qr-card .meta dt { color: #53637a; font-weight: 700; }
+.qr-card .meta dd { min-width: 0; margin: 0; color: #34445a; overflow-wrap: anywhere; }
+.qr-card .copy-link-row { flex-wrap: nowrap; align-items: stretch; }
+html body .qr-card .copy-link-row .link-preview {
+    box-sizing: border-box;
+    width: auto !important;
+    height: 44px !important;
+    min-height: 44px !important;
+    flex: 1 1 0;
+    align-self: stretch;
+    padding: 0 10px !important;
+    border: 1px solid #aab8ca !important;
+    border-radius: 8px !important;
+    background: #fff !important;
+    color: #34445a !important;
+    font: inherit !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+html body .qr-card .copy-link-row button {
+    box-sizing: border-box;
+    height: 44px !important;
+    min-height: 44px !important;
+    padding: 0 15px !important;
+    border: 1px solid #315d91 !important;
+    border-radius: 8px !important;
+    background: #315d91 !important;
+    color: #fff !important;
+    font: inherit !important;
+    font-size: .9rem !important;
+}
+#copy-link-status { min-height: 20px; text-align: left; }
+.manual-qr-value { display: grid; min-width: 0; gap: 6px; margin-top: 8px; text-align: left; }
+.manual-qr-value > strong { color: #34445a; }
+.manual-qr-value code {
+    display: block;
+    max-width: 100%;
+    padding: 8px 10px;
+    border: 1px solid #dbe4ef;
+    border-radius: 7px;
+    background: #fff;
+    color: #243247;
+    font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    user-select: text;
+}
+html body .qr-card .actions {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+html body .qr-card .actions > * { width: auto; min-width: 0; flex: 0 0 auto; margin: 0; }
+html body .qr-card .actions > form { display: flex; }
+html body .qr-card .actions a,
+html body .qr-card .actions button {
+    box-sizing: border-box;
+    display: inline-flex;
+    width: auto !important;
+    height: 44px !important;
+    min-height: 44px !important;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 18px !important;
+    border: 1px solid #315d91 !important;
+    border-radius: 9px !important;
+    font-family: inherit !important;
+    font-size: .88rem !important;
+    font-weight: 700 !important;
+    line-height: 1.2;
+    text-align: center;
+    text-decoration: none;
+    white-space: nowrap;
+}
+html body .qr-card .actions button:not(.secondary):not(.warning) {
+    background: #315d91 !important;
+    color: #fff !important;
+}
+html body .qr-card .actions .secondary {
+    border-color: #cbd8e8 !important;
+    background: #f5f8fc !important;
+    color: #24466f !important;
+}
+html body .qr-card .actions .warning {
+    border-color: #d7a441 !important;
+    background: #fff7e6 !important;
+    color: #785116 !important;
+}
+html body .qr-card .actions a:hover,
+html body .qr-card .actions button:hover { filter: brightness(.96); }
+html[data-theme="dark"] .qr-card .back-link { color: #dbe8f7; }
+html[data-theme="dark"] .qr-card .meta dt,
+html[data-theme="dark"] .qr-card .meta dd,
+html[data-theme="dark"] .manual-qr-value > strong { color: #bdc9d8; }
+html[data-theme="dark"] .qr-card .meta > div { border-color: #34445c; }
+html[data-theme="dark"] .manual-qr-value code { background: #0f1b2c; border-color: #34445c; color: #e7eef8; }
+@media (max-width: 560px) {
+    html body .qr-card .copy-link-row { flex-wrap: nowrap; }
+    html body .qr-card .copy-link-row .link-preview { min-width: 0; flex: 1 1 0; }
+    html body .qr-card .copy-link-row button { width: auto !important; flex: 0 0 auto; }
+}
+@media (max-width: 480px) {
+    html body .qr-card .actions { flex-direction: column; align-items: stretch; }
+    html body .qr-card .actions > *,
+    html body .qr-card .actions > form,
+    html body .qr-card .actions > a,
+    html body .qr-card .actions > button { width: 100% !important; }
+    html body .qr-card .actions > form > button { width: 100% !important; }
+}

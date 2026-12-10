@@ -32,9 +32,9 @@
     </section>
     <section class="panel">
         <div class="section-heading"><div><div class="eyebrow">Diagnostics</div><h2>System error log</h2></div><span>{{ errors|length }} recent entries</span></div>
-        <div class="table-scroll"><table>
+        <div class="table-scroll"><table class="system-error-table">
             <thead><tr><th>Time</th><th>Level</th><th>Source</th><th>Request</th><th>Message</th></tr></thead>
-            <tbody>{% for error in errors %}<tr><td>{{ error.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td><td><span class="level {{ error.level|lower }}">{{ error.level }}</span></td><td>{{ error.source or 'application' }}</td><td>{{ error.path or 'background task' }}</td><td class="message">{{ error.message }}{% if error.traceback %}<details><summary>Traceback</summary><pre>{{ error.traceback }}</pre></details>{% endif %}</td></tr>{% else %}<tr><td colspan="5" class="empty">No system errors have been recorded.</td></tr>{% endfor %}</tbody>
+            <tbody>{% for error in errors %}<tr><td class="error-time-cell"><time><span>{{ error.timestamp.strftime('%Y-%m-%d') }}</span><span>{{ error.timestamp.strftime('%H:%M:%S') }}</span></time></td><td><span class="level {{ error.level|lower }}">{{ error.level }}</span></td><td>{{ error.source or 'application' }}</td><td>{{ error.path or 'background task' }}</td><td class="message"><span class="error-summary">{{ error|system_error_summary }}</span>{% if error.traceback %}<details class="error-details"><summary>Show details</summary><pre>{{ error.traceback }}</pre></details>{% endif %}</td></tr>{% else %}<tr><td colspan="5" class="empty">No system errors have been recorded.</td></tr>{% endfor %}</tbody>
         </table></div>
     </section>
 </main>

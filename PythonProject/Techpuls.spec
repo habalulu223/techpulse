@@ -11,12 +11,16 @@ server_host_file = os.path.join(project_dir, 'server_host.txt')
 if os.path.isfile(server_host_file):
     datas.append((server_host_file, '.'))
 if not online_build:
-    main_database = os.getenv('PYPONDO_MAIN_DB_SEED', '').strip() or os.path.join(project_dir, 'pccafe.db')
+    main_database = os.getenv('PYPONDO_MAIN_DB_SEED', '').strip()
+    if not main_database:
+        main_candidates = (os.path.join(project_dir, 'instance', 'pccafe.db'),
+                           os.path.join(project_dir, 'pccafe.db'))
+        main_database = next((path for path in main_candidates if os.path.isfile(path)), '')
     community_database = os.getenv('PYPONDO_COMMUNITY_DB_SEED', '').strip()
     if not community_database:
         community_candidates = (
-            os.path.join(project_dir, 'community_equipment.db'),
             os.path.join(project_dir, 'instance', 'community_equipment.db'),
+            os.path.join(project_dir, 'community_equipment.db'),
         )
         community_database = next((path for path in community_candidates if os.path.isfile(path)), '')
     if main_database and not os.path.isabs(main_database):

@@ -597,14 +597,26 @@ def configure_default_data_dir():
             return
 
         runtime_dir = get_runtime_base_dir()
+        instance_dir = os.path.join(runtime_dir, "instance")
+        os.makedirs(instance_dir, exist_ok=True)
+        database_path = os.path.join(instance_dir, "pccafe.db")
         legacy_db = os.path.join(runtime_dir, "pccafe.db")
-        if os.path.exists(legacy_db):
-            os.environ["PYPONDO_DB_PATH"] = legacy_db
-            return
-
-        data_dir = get_default_data_dir()
-        os.makedirs(data_dir, exist_ok=True)
-        os.environ["PYPONDO_DATA_DIR"] = data_dir
+        if not os.path.isfile(database_path) and os.path.isfile(legacy_db):
+            try:
+                shutil.move(legacy_db, database_path)
+            except OSError:
+                # Another running app process may still hold the legacy file.
+                # Keep using it until it can be moved safely on a later launch.
+                database_path = legacy_db
+        os.environ["PYPONDO_DB_PATH"] = database_path
+        community_database = os.path.join(instance_dir, "community_equipment.db")
+        if not os.path.isfile(community_database):
+            community_database = os.path.join(runtime_dir, "community_equipment.db")
+        os.environ["PYPONDO_COMMUNITY_DB_PATH"] = community_database
+        auth_database = os.path.join(instance_dir, "auth.db")
+        if not os.path.isfile(auth_database):
+            auth_database = os.path.join(runtime_dir, "auth.db")
+        os.environ["PYPONDO_AUTH_DB_PATH"] = auth_database
         return
 
     runtime_dir = get_runtime_base_dir()
@@ -616,11 +628,13 @@ def configure_default_data_dir():
     if not os.getenv("PYPONDO_DB_PATH", "").strip():
         explicit_data_dir = os.getenv("PYPONDO_DATA_DIR", "").strip()
         database_candidates = [
+            os.path.join(runtime_dir, "instance", "pccafe.db"),
             os.path.join(runtime_dir, "pccafe.db"),
             os.path.join(os.path.dirname(runtime_dir), "pccafe.db"),
         ]
         if running_from_project_dist:
-            database_candidates.insert(0, os.path.join(source_project_dir, "pccafe.db"))
+            database_candidates.insert(0, os.path.join(source_project_dir, "instance", "pccafe.db"))
+            database_candidates.insert(1, os.path.join(source_project_dir, "pccafe.db"))
         if explicit_data_dir:
             database_candidates.insert(0, os.path.join(os.path.abspath(explicit_data_dir), "pccafe.db"))
 
@@ -631,11 +645,13 @@ def configure_default_data_dir():
 
     if not os.getenv("PYPONDO_COMMUNITY_DB_PATH", "").strip():
         community_candidates = [
+            os.path.join(runtime_dir, "instance", "community_equipment.db"),
             os.path.join(runtime_dir, "community_equipment.db"),
             os.path.join(os.path.dirname(runtime_dir), "community_equipment.db"),
         ]
         if running_from_project_dist:
-            community_candidates.insert(0, os.path.join(source_project_dir, "community_equipment.db"))
+            community_candidates.insert(0, os.path.join(source_project_dir, "instance", "community_equipment.db"))
+            community_candidates.insert(1, os.path.join(source_project_dir, "community_equipment.db"))
         existing_community_db = next((path for path in community_candidates if os.path.isfile(path)), None)
         os.environ["PYPONDO_COMMUNITY_DB_PATH"] = existing_community_db or os.path.join(
             os.path.abspath(os.getenv("PYPONDO_DATA_DIR", "").strip()) or data_dir,

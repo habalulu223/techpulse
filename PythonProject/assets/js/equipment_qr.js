@@ -6,9 +6,16 @@ if (copyButton) copyButton.addEventListener('click', async function () {
     var status = document.getElementById('copy-link-status');
     try {
         await navigator.clipboard.writeText(copyButton.dataset.link);
-        status.textContent = 'Link copied.';
+        status.textContent = 'Copied!';
     } catch (error) {
-        status.textContent = 'Clipboard access is unavailable. Open the label on a secure connection to copy the link.';
+        var linkInput = document.querySelector('.link-preview');
+        if (linkInput) {
+            linkInput.select();
+            linkInput.setSelectionRange(0, linkInput.value.length);
+        }
+        status.textContent = document.execCommand('copy')
+            ? 'Copied!'
+            : 'Clipboard access is unavailable. Select and copy the link.';
     }
 });
 document.querySelectorAll('form[data-confirm]').forEach(function (form) {

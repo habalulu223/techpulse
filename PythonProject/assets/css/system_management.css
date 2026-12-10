@@ -15,3 +15,37 @@ button.danger { background: #e21f3d; color: white; }
 .empty { text-align: center; color: #7f8b9b; padding: 2rem; }
 .maintenance-page { min-height: 100vh; display: grid; place-items: center; } .maintenance-card { max-width: 560px; text-align: center; } .maintenance-card a { color: #ff6b7d; }
 @media (max-width: 700px) { .control-panel { display: block; } .lockdown-form { margin-top: 1.2rem; } main { padding: 1rem; } }
+
+.table-scroll .system-error-table { width: 100%; min-width: 1120px; table-layout: fixed; }
+.system-error-table th:nth-child(1), .system-error-table td:nth-child(1) { width: 155px; }
+.system-error-table th:nth-child(2), .system-error-table td:nth-child(2) { width: 90px; }
+.system-error-table th:nth-child(3), .system-error-table td:nth-child(3) { width: 155px; }
+.system-error-table th:nth-child(4), .system-error-table td:nth-child(4) { width: 225px; }
+.system-error-table th:nth-child(5), .system-error-table td:nth-child(5) { width: auto; }
+.table-scroll .system-error-table th,
+.table-scroll .system-error-table td { text-align: left !important; }
+.system-error-table .error-time-cell { white-space: nowrap; }
+.system-error-table .error-time-cell time,
+.system-error-table .error-time-cell time span { display: block; }
+.system-error-table .message {
+    min-width: 0;
+    white-space: normal;
+    text-align: left !important;
+    font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+}
+.system-error-table .error-summary { display: block; overflow-wrap: anywhere; text-align: left; }
+.system-error-table .error-details summary { font-family: Inter, 'Segoe UI', Arial, sans-serif; }
+.system-error-table .error-details pre {
+    box-sizing: border-box;
+    max-height: 260px;
+    margin: .5rem 0 0;
+    overflow: auto;
+    padding: .8rem;
+    border: 1px solid #303746;
+    border-radius: 7px;
+    background: #0b0c15;
+    color: #cbd4df;
+    font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+    text-align: left !important;
+    white-space: pre-wrap;
+}

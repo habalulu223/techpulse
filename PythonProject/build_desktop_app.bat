@@ -24,12 +24,18 @@ if errorlevel 1 (
 )
 
 echo Building the independent Windows desktop application...
-if not defined PYPONDO_MAIN_DB_SEED if exist "pccafe.db" set "PYPONDO_MAIN_DB_SEED=pccafe.db"
+if not defined PYPONDO_MAIN_DB_SEED (
+  if exist "instance\pccafe.db" (
+    set "PYPONDO_MAIN_DB_SEED=instance\pccafe.db"
+  ) else if exist "pccafe.db" (
+    set "PYPONDO_MAIN_DB_SEED=pccafe.db"
+  )
+)
 if not defined PYPONDO_COMMUNITY_DB_SEED (
-  if exist "community_equipment.db" (
-    set "PYPONDO_COMMUNITY_DB_SEED=community_equipment.db"
-  ) else if exist "instance\community_equipment.db" (
+  if exist "instance\community_equipment.db" (
     set "PYPONDO_COMMUNITY_DB_SEED=instance\community_equipment.db"
+  ) else if exist "community_equipment.db" (
+    set "PYPONDO_COMMUNITY_DB_SEED=community_equipment.db"
   )
 )
 "%PYTHON%" -m PyInstaller --noconfirm --clean Techpuls.spec
