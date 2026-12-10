@@ -39,11 +39,34 @@
       </div>
       <h2>Problem</h2>
       <p>{{ task.student_problem or task.request_description }}</p>
+      {% if current_user.can_perform_maintenance %}
+      <form method="post" action="{{ url_for('community_record_maintenance', equipment_id=task.equipment_id) }}" class="maintenance-work-form">
+        <input type="hidden" name="request_id" value="{{ task.request_id }}">
+        <h2>Record maintenance work</h2>
+        <label for="maintenance-type">Maintenance type</label>
+        <input id="maintenance-type" name="maintenance_type" value="Repair" required>
+        <label for="work-description">Work completed / planned</label>
+        <textarea id="work-description" name="work_description" required></textarea>
+        <label for="maintenance-findings">Findings</label>
+        <textarea id="maintenance-findings" name="findings"></textarea>
+        <label for="maintenance-action">Action taken</label>
+        <textarea id="maintenance-action" name="action_taken"></textarea>
+        <label for="maintenance-cost">Cost</label>
+        <input id="maintenance-cost" type="number" name="cost" min="0" step="0.01">
+        <label for="maintenance-condition">Condition after maintenance</label>
+        <select id="maintenance-condition" name="condition_status">
+          <option value="">Select condition when completing</option>
+          {% for condition in conditions %}<option value="{{ condition.condition_name }}" {% if condition.condition_name == task.equipment.condition_status %}selected{% endif %}>{{ condition.condition_name }}</option>{% endfor %}
+        </select>
+        <label><input type="checkbox" name="complete" value="1"> Mark work as Done</label>
+        <button type="submit">Save work record</button>
+      </form>
+      {% endif %}
       <form method="post" action="{{ url_for('view_student_maintenance_request', request_id=task.request_id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label for="request-status">Update status</label>
         <select id="request-status" name="request_status" required>
-          {% for status in ['Pending', 'In Progress', 'Resolved'] %}
+          {% for status in ['Pending', 'In Progress', 'Completed'] %}
           <option value="{{ status }}" {% if task.request_status == status %}selected{% endif %}>{{ status }}</option>
           {% endfor %}
         </select>

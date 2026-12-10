@@ -1797,6 +1797,8 @@ def create_public_qr_borrow_request(qr_value, values, submission_key):
     qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
     if not qr or not qr.equipment:
         return None, None, 'This equipment QR code is unknown or has been deactivated.', 404
+    if community_item_retired(qr.equipment):
+        return None, None, 'This equipment is retired and cannot accept student requests.', 409
     existing_details = CommunityBorrowingStudentDetails.query.filter_by(
         submission_key=submission_key).first()
     if existing_details:
@@ -3863,6 +3865,8 @@ def save_public_equipment_scan(qr_value, full_name, program, year_level, problem
     qr = CommunityEquipmentQRCode.query.filter_by(qr_value=qr_value, is_active=True).first()
     if not qr or not qr.equipment:
         return None, None, 'This equipment QR code is unknown or has been deactivated.', 404
+    if community_item_retired(qr.equipment):
+        return None, None, 'This equipment is retired and cannot accept student requests.', 409
 
     submission = CommunityEquipmentScanSubmission(
         equipment_id=qr.equipment.equipment_id,
@@ -3942,6 +3946,10 @@ def mobile_equipment_link(qr_value):
         return render_template('mobile_equipment_scan.html', equipment=None,
             error_message='This equipment QR code is unknown or has been deactivated.',
             today=datetime.now().date()), 404
+    if community_item_retired(qr.equipment):
+        return render_template('mobile_equipment_scan.html', equipment=None,
+            error_message='This equipment is retired and cannot be requested or reported.',
+            today=datetime.now().date()), 404
 
     form_values = {
         'full_name': str(request.form.get('full_name', '')).strip(),
@@ -4017,6 +4025,8 @@ def api_mobile_equipment_scan():
         return jsonify({"ok": False, "error": "This equipment QR code is unknown or has been deactivated."}), 404
 
     item = qr.equipment
+    if user.can_borrow_equipment and community_item_retired(item):
+        return jsonify({"ok": False, "error": "Retired equipment is not available to borrowers."}), 404
     equipment = serialize_mobile_equipment(item)
     equipment["history"] = mobile_equipment_history(item.equipment_id)
     equipment["can_request"] = bool(user.can_borrow_equipment and equipment["is_available"])
@@ -4733,13 +4743,13 @@ def equipment_dashboard():
         return redirect(url_for('index'))
     dashboard_tabs = [
         {'key': 'inventory', 'label': 'Inventory'},
-        {'key': 'maintenance', 'label': 'Maintenance'},
+        {'key': 'maintenance', 'label': 'Maintenance Requests' if current_user.role == 'it_technician' else 'Maintenance'},
         {'key': 'reports', 'label': 'Reports'},
         {'key': 'catalogs', 'label': 'Catalogs'}
     ]
     if current_user.is_management:
         dashboard_tabs.insert(1, {'key': 'approvals', 'label': 'Borrowing approvals'})
-    if current_user.is_admin:
+    if current_user.is_admin or current_user.is_dean:
         dashboard_tabs.append({'key': 'users', 'label': 'User access'})
     allowed_views = {tab['key'] for tab in dashboard_tabs}
     dashboard_view = request.args.get('view', 'inventory')
@@ -4813,6 +4823,23 @@ def equipment_dashboard():
     maintenance_records = []
     if dashboard_view == 'maintenance':
         maintenance_query = CommunityMaintenanceRequest.query
+        request_status_filter = str(request.args.get('status', '')).strip()
+        if request_status_filter in {'Pending', 'In Progress', 'Completed'}:
+            maintenance_query = maintenance_query.filter_by(request_status=request_status_filter)
+        requested_from = str(request.args.get('from_date', '')).strip()
+        requested_to = str(request.args.get('to_date', '')).strip()
+        try:
+            if requested_from:
+                maintenance_query = maintenance_query.filter(
+                    CommunityMaintenanceRequest.requested_at >= datetime.strptime(requested_from, '%Y-%m-%d'))
+        except ValueError:
+            requested_from = ''
+        try:
+            if requested_to:
+                maintenance_query = maintenance_query.filter(
+                    CommunityMaintenanceRequest.requested_at < datetime.strptime(requested_to, '%Y-%m-%d') + timedelta(days=1))
+        except ValueError:
+            requested_to = ''
         if borrower_search:
             term = f'%{borrower_search}%'
             maintenance_query = maintenance_query.join(
@@ -4826,7 +4853,7 @@ def equipment_dashboard():
         requests = maintenance_query.order_by(
             CommunityMaintenanceRequest.is_new.desc(),
             CommunityMaintenanceRequest.requested_at.desc(),
-            CommunityMaintenanceRequest.request_id.desc()).limit(300).all()
+            CommunityMaintenanceRequest.request_id.desc()).all()
         schedules = CommunityMaintenanceSchedule.query.filter_by(schedule_status='Scheduled').order_by(
             CommunityMaintenanceSchedule.schedule_date).limit(100).all()
         maintenance_records = CommunityMaintenanceRecord.query.order_by(
@@ -4846,7 +4873,7 @@ def equipment_dashboard():
     categories = CommunityEquipmentCategory.query.order_by(CommunityEquipmentCategory.category_name).all() if dashboard_view in {'inventory', 'catalogs'} else []
     laboratories = CommunityLaboratory.query.order_by(CommunityLaboratory.laboratory_name).all() if dashboard_view in {'inventory', 'catalogs'} else []
     statuses = CommunityEquipmentStatus.query.order_by(CommunityEquipmentStatus.status_id).all() if dashboard_view in {'inventory', 'catalogs'} else []
-    conditions = CommunityEquipmentCondition.query.order_by(CommunityEquipmentCondition.condition_id).all() if dashboard_view in {'inventory', 'catalogs'} else []
+    conditions = CommunityEquipmentCondition.query.order_by(CommunityEquipmentCondition.condition_id).all() if dashboard_view in {'inventory', 'catalogs', 'maintenance'} else []
     priorities = CommunityMaintenancePriority.query.order_by(CommunityMaintenancePriority.severity_level).all() if dashboard_view in {'maintenance', 'catalogs'} else []
     community_users = CommunityUser.query.order_by(CommunityUser.first_name, CommunityUser.last_name).all() if dashboard_view == 'users' else []
     history = CommunityEquipmentStatusHistory.query.order_by(
@@ -4860,6 +4887,8 @@ def equipment_dashboard():
         categories=categories, laboratories=laboratories, statuses=statuses, conditions=conditions, priorities=priorities,
         pending_borrowings=pending_borrowings, active_borrowings=active_borrowings,
         maintenance_requests=requests, schedules=schedules, issues=issues,
+        maintenance_status_filter=request.args.get('status', ''),
+        maintenance_from_date=request.args.get('from_date', ''), maintenance_to_date=request.args.get('to_date', ''),
         borrowing_history=borrowing_history, return_inspections=return_inspections,
         community_users=community_users, maintenance_records=maintenance_records,
         notifications=notifications, audit_logs=audit_logs,
@@ -5109,17 +5138,18 @@ def borrower_dashboard():
         dashboard_view = 'equipment'
     identity = ensure_community_user(current_user._get_current_object())
     # Only the latest status event determines whether an asset can be requested.
-    equipment_total = (CommunityEquipment.query.filter_by(owner_user_id=identity.user_id).count()
+    visible_equipment = borrower_visible_equipment_query()
+    equipment_total = (visible_equipment.filter_by(owner_user_id=identity.user_id).count()
                        if instructor_mode and dashboard_view == 'instructor_items'
-                       else CommunityEquipment.query.count())
+                       else visible_equipment.count())
     equipment_page = None
     catalog_items = []
     if dashboard_view == 'equipment':
-        equipment_page = CommunityEquipment.query.order_by(CommunityEquipment.equipment_name).paginate(
+        equipment_page = visible_equipment.order_by(CommunityEquipment.equipment_name).paginate(
             page=max(1, request.args.get('page', 1, type=int)), per_page=24, error_out=False)
         catalog_items = equipment_page.items
     elif instructor_mode and dashboard_view == 'instructor_items':
-        equipment_page = CommunityEquipment.query.filter_by(owner_user_id=identity.user_id).order_by(
+        equipment_page = visible_equipment.filter_by(owner_user_id=identity.user_id).order_by(
             CommunityEquipment.equipment_name).paginate(
                 page=max(1, request.args.get('page', 1, type=int)), per_page=24, error_out=False)
         catalog_items = equipment_page.items
@@ -5159,6 +5189,32 @@ def community_item_available(item):
     latest = CommunityEquipmentStatusHistory.query.filter_by(equipment_id=item.equipment_id).order_by(
         CommunityEquipmentStatusHistory.changed_at.desc(), CommunityEquipmentStatusHistory.status_history_id.desc()).first()
     return bool(latest and latest.status.status_name == 'Available')
+
+
+def community_item_retired(item):
+    latest = CommunityEquipmentStatusHistory.query.filter_by(equipment_id=item.equipment_id).order_by(
+        CommunityEquipmentStatusHistory.changed_at.desc(),
+        CommunityEquipmentStatusHistory.status_history_id.desc()).first()
+    return bool(latest and latest.status.status_name == 'Retired')
+
+
+def borrower_visible_equipment_query():
+    """Equipment available to borrower-facing pages; retired assets stay staff-only."""
+    latest_history = db.session.query(
+        CommunityEquipmentStatusHistory.equipment_id.label('equipment_id'),
+        db.func.max(CommunityEquipmentStatusHistory.status_history_id).label('status_history_id'),
+    ).group_by(CommunityEquipmentStatusHistory.equipment_id).subquery()
+    latest_status = db.session.query(
+        CommunityEquipmentStatusHistory.equipment_id.label('equipment_id'),
+        CommunityEquipmentStatus.status_name.label('status_name'),
+    ).join(latest_history,
+        CommunityEquipmentStatusHistory.status_history_id == latest_history.c.status_history_id
+    ).join(CommunityEquipmentStatus,
+        CommunityEquipmentStatus.status_id == CommunityEquipmentStatusHistory.status_id
+    ).subquery()
+    return CommunityEquipment.query.outerjoin(
+        latest_status, latest_status.c.equipment_id == CommunityEquipment.equipment_id
+    ).filter(db.or_(latest_status.c.status_name.is_(None), latest_status.c.status_name != 'Retired'))
 
 
 @app.route('/community/equipment', methods=['POST'])
@@ -5470,6 +5526,9 @@ def community_borrower_return_request(borrowing_item_id):
 @login_required
 def community_report_issue(equipment_id):
     item = db.session.get(CommunityEquipment, equipment_id)
+    if item and current_user.can_borrow_equipment and community_item_retired(item):
+        flash('Retired equipment cannot be borrowed or reported.', 'error')
+        return redirect(url_for('borrower_dashboard'))
     title = str(request.form.get('issue_title', '')).strip()
     description = str(request.form.get('issue_description', '')).strip()
     if not item or not title or not description:
@@ -5555,8 +5614,8 @@ def view_student_maintenance_request(request_id):
     if request.method == 'POST':
         require_network_csrf()
         next_status = str(request.form.get('request_status', '')).strip()
-        if next_status not in {'Pending', 'In Progress', 'Resolved'}:
-            abort(400, description='Choose Pending, In Progress, or Resolved.')
+        if next_status not in {'Pending', 'In Progress', 'Completed'}:
+            abort(400, description='Choose Pending, In Progress, or Completed.')
         task.request_status = next_status
         task.is_new = False
         db.session.commit()
@@ -5565,6 +5624,7 @@ def view_student_maintenance_request(request_id):
 
     return render_template('maintenance_request_detail.html', task=task,
         dashboard_view='maintenance', role=current_user.role,
+        conditions=CommunityEquipmentCondition.query.order_by(CommunityEquipmentCondition.condition_id).all(),
         csrf_token=network_csrf_token())
 
 
@@ -5668,6 +5728,12 @@ def community_record_maintenance(equipment_id):
     if related_request and related_request.equipment_id != item.equipment_id:
         flash('The maintenance request belongs to a different equipment item.', 'error')
         return redirect(url_for('equipment_dashboard'))
+    condition_name = str(request.form.get('condition_status', '')).strip()
+    condition = CommunityEquipmentCondition.query.filter_by(condition_name=condition_name).first() if condition_name else None
+    if request.form.get('complete') and not condition:
+        flash('Choose the equipment condition after maintenance.', 'error')
+        return redirect(url_for('view_student_maintenance_request', request_id=related_request.request_id)
+                        if related_request else url_for('equipment_dashboard', view='maintenance'))
     try:
         cost = float(request.form.get('cost') or 0)
         if cost < 0: raise ValueError()
@@ -5685,12 +5751,15 @@ def community_record_maintenance(equipment_id):
     db.session.flush()
     if task.request:
         task.request.request_status = 'Completed' if task.completion_date else 'In Progress'
+        task.request.is_new = False
     if task.completion_date:
+        item.condition_status = condition.condition_name
         change_community_equipment_status(item, 'Available', current_user._get_current_object(), 'Maintenance completed')
     community_audit('Recorded maintenance work', 'maintenance_records', task.maintenance_id)
     db.session.commit()
     flash('Maintenance work recorded.', 'success')
-    return redirect(url_for('equipment_dashboard'))
+    return redirect(url_for('view_student_maintenance_request', request_id=related_request.request_id)
+                    if related_request else url_for('equipment_dashboard', view='maintenance'))
 
 
 @app.route('/community/status/<int:equipment_id>', methods=['POST'])
@@ -5841,7 +5910,7 @@ def community_update_user(user_id):
     identity = db.session.get(CommunityUser, user_id)
     if not identity:
         flash('User record was not found.', 'error')
-        return redirect(url_for('equipment_dashboard'))
+        return redirect(url_for('equipment_dashboard', view='users'))
     assignable_roles = {'dean', 'it_technician', 'laboratory_custodian', 'instructor', 'student'}
     new_role = str(request.form.get('role_name', '')).strip()
     new_status = str(request.form.get('account_status', '')).strip()
@@ -5860,13 +5929,13 @@ def community_update_user(user_id):
             db.session.flush()
     if new_role not in assignable_roles or role is None or new_status not in {'Active', 'Inactive'}:
         flash('Choose a supported staff role and account status.', 'error')
-        return redirect(url_for('equipment_dashboard'))
+        return redirect(url_for('equipment_dashboard', view='users'))
     if login_account and login_account.id == current_user.id and (new_status == 'Inactive' or new_role not in {'dean'}):
         flash('You cannot deactivate or remove Asset Head access from your own account.', 'error')
-        return redirect(url_for('equipment_dashboard'))
+        return redirect(url_for('equipment_dashboard', view='users'))
     if login_account and login_account.is_admin and new_role != 'dean' and User.query.filter_by(is_admin=True).count() <= 1:
         flash('The last administrator account cannot be demoted here.', 'error')
-        return redirect(url_for('equipment_dashboard'))
+        return redirect(url_for('equipment_dashboard', view='users'))
     old_value = json.dumps({'role': identity.role.role_name, 'status': identity.account_status})
     identity.role_id, identity.account_status = role.role_id, new_status
     if login_account:
@@ -5877,7 +5946,7 @@ def community_update_user(user_id):
         new_value=json.dumps({'role': new_role, 'status': new_status}))
     db.session.commit()
     flash('Account role and status updated.', 'success')
-    return redirect(url_for('equipment_dashboard'))
+    return redirect(url_for('equipment_dashboard', view='users'))
 
 
 @app.route('/borrower/request/<int:equipment_id>', methods=['POST'])
@@ -6334,12 +6403,12 @@ def record_maintenance(equipment_id):
 @login_required
 def create_staff_account():
     if not (current_user.is_admin or current_user.is_dean):
-        flash('Only the Asset Head or an administrator can create staff accounts.', 'error'); return redirect(url_for('equipment_dashboard'))
+        flash('Only the Asset Head or an administrator can create staff accounts.', 'error'); return redirect(url_for('equipment_dashboard', view='users'))
     username, password = str(request.form.get('username', '')).strip(), str(request.form.get('password', ''))
     role = str(request.form.get('role', 'it_technician')).strip()
     allowed_roles = {'it_technician', 'laboratory_custodian', 'instructor', 'dean'}
     if not username or len(password) < 8 or role not in allowed_roles or User.query.filter_by(username=username).first():
-        flash('Use a unique username, an 8+ character password, and a valid staff role.', 'error'); return redirect(url_for('equipment_dashboard'))
+        flash('Use a unique username, an 8+ character password, and a valid staff role.', 'error'); return redirect(url_for('equipment_dashboard', view='users'))
     staff = User(username=username, full_name=str(request.form.get('full_name', '')).strip() or username, role=role)
     staff.set_password(password); db.session.add(staff)
     db.session.flush()
@@ -6348,7 +6417,7 @@ def create_staff_account():
     db.session.add(AdminLog(admin_name=current_user.username, action=f'Asset Head created {role} account {username}'))
     community_audit('Created staff account', 'users', identity.user_id, new_value=f'{username} ({role})')
     db.session.commit(); flash('Staff account created.', 'success')
-    return redirect(url_for('equipment_dashboard'))
+    return redirect(url_for('equipment_dashboard', view='users'))
 
 
 @app.route('/rooms/network', methods=['POST'])

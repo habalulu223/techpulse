@@ -801,3 +801,7 @@ html[data-font-size="large"] {
   --tp-fs-root: 18px;
   font-size: var(--tp-fs-root);
 }
+
+.attached-image-card { width: min(1000px, 100%); padding: 42px 14px 14px; }
+.attached-image-card img { display: block; max-width: 100%; max-height: calc(90vh - 64px); width: auto; height: auto; object-fit: contain; margin: 0 auto; }
+@media (max-width: 600px) { .issue-modal { padding: 10px; } .attached-image-card { max-height: 94vh; padding: 42px 8px 8px; } .attached-image-card img { max-height: calc(94vh - 58px); } }

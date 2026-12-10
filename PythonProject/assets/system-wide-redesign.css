@@ -1131,3 +1131,8 @@ html[data-theme="dark"] .approval-tabs [role="tab"] span { background: #4b5563 !
  .pc-controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
  .register-detail-fields { grid-template-columns: 1fr; }
 }
+
+.approvals-tools > .search-form .search-input-wrap { display: flex; flex: 1 1 100%; min-width: 0; gap: 0; }
+.approvals-tools > .search-form .search-input-wrap input[type=search] { flex: 1 1 auto; min-width: 0; width: 100%; border-radius: 10px 0 0 10px; }
+.approvals-tools > .search-form .search-submit { flex: 0 0 48px; display: inline-grid; place-items: center; margin: 0; padding: 0 12px; border: 1px solid #cbd4df; border-left: 0; border-radius: 0 10px 10px 0; background: #0d203c; color: #fff; }
+.approvals-tools > .search-form .search-submit:hover { background: #1769aa; }
